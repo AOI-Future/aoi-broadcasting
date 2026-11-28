@@ -1,0 +1,9 @@
+[Unit]
+Description=One-shot: Suno download quota reset check (2026-11-28 20:07 JST)
+
+[Timer]
+OnCalendar=2026-11-28 20:07:00 Asia/Tokyo
+Persistent=true
+
+[Install]
+WantedBy=timers.target
