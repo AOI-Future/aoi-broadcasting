@@ -188,16 +188,25 @@ def _cmd(prefix: list[str], work: Path) -> list[str]:
     return [str(x).replace("{work}", str(work)) for x in prefix]
 
 
+def _tail(data, limit: int = 400) -> str:
+    if isinstance(data, bytes):
+        data = data.decode("utf-8", "replace")
+    return " | ".join((data or "").strip().splitlines())[-limit:]
+
+
 def encode_and_probe(cfg: dict, ccc: dict, png: Path, mp4: Path, vf: str, seconds: int,
                      run=subprocess.run) -> dict:
     work = png.parent
     fps = int(cfg["fps"])
     ff = _cmd(ccc.get("ffmpeg_cmd") or ["ffmpeg"], work)
     fp = _cmd(ccc.get("ffprobe_cmd") or ["ffprobe"], work)
-    run([*ff, "-v", "error", "-y", "-loop", "1", "-framerate", str(fps), "-i", str(png),
-         "-frames:v", str(seconds * fps), "-vf", vf, "-c:v", "libx264", "-crf", str(int(cfg["crf"])),
-         "-r", str(fps), "-an", "-movflags", "+faststart", str(mp4)],
-        check=True, capture_output=True, timeout=int(ccc.get("encode_timeout", 1200)))
+    try:
+        run([*ff, "-v", "error", "-y", "-loop", "1", "-framerate", str(fps), "-i", str(png),
+             "-frames:v", str(seconds * fps), "-vf", vf, "-c:v", "libx264", "-crf", str(int(cfg["crf"])),
+             "-r", str(fps), "-an", "-movflags", "+faststart", str(mp4)],
+            check=True, capture_output=True, timeout=int(ccc.get("encode_timeout", 1200)))
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(f"encode failed (exit {e.returncode}): {_tail(e.stderr)}") from e
     res = run([*fp, "-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration",
                "-of", "json", str(mp4)], check=True, capture_output=True, text=True, timeout=120)
     return json.loads(res.stdout)

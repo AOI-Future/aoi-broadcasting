@@ -194,6 +194,26 @@ class ProduceClipTests(unittest.TestCase):
             self.assertEqual(list(vd.iterdir()), [])
 
 
+class EncodeTests(unittest.TestCase):
+    def test_docker_ffmpeg_bypasses_image_init(self):
+        # linuxserver images run s6 init, which exits 111 under --user; use ffmpeg directly.
+        for key in ("ffmpeg_cmd", "ffprobe_cmd"):
+            cmd = CONFIG["comfy_cloud"][key]
+            if "docker" in cmd:
+                self.assertIn("--entrypoint", cmd, key)
+
+    def test_encode_failure_includes_stderr(self):
+        import subprocess
+
+        def run(cmd, **kw):
+            raise subprocess.CalledProcessError(111, cmd, stderr=b"line1\ns6 fatal: boom\n")
+
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(RuntimeError, r"exit 111.*s6 fatal: boom"):
+                cc.encode_and_probe(CONFIG, CONFIG["comfy_cloud"], Path(d) / "a.png",
+                                    Path(d) / "a.mp4", "null", 2, run=run)
+
+
 class RotateVisualsTests(unittest.TestCase):
     def test_default_backend_is_macbook(self):
         self.assertEqual(rv.backend_of(CONFIG), "macbook")

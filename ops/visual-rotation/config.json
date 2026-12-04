@@ -50,6 +50,8 @@
       "{work}:{work}",
       "-w",
       "{work}",
+      "--entrypoint",
+      "ffmpeg",
       "linuxserver/ffmpeg:version-7.1-cli"
     ],
     "ffprobe_cmd": [
