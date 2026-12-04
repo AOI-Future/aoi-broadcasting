@@ -52,6 +52,15 @@ python3 ~/services/aoi-broadcasting/ops/visual-rotation/rotate_visuals.py --fill
 - wipe 後に枠が空いたときだけ `--fill-to-max` が `rot_*.mp4` を補充
 - `rot_*` 以外は rotation が削除しない（手動 / week セット保護）
 
+## 映像生成バックエンド（macbook / comfy_cloud）
+
+`ops/visual-rotation/config.json` の `"backend"` で切替。既定は `macbook`（従来の ssh + mflux）。
+
+- `comfy_cloud`: Comfy Cloud API（有料プラン）で 1920x1088 静止画を生成し、VPS 上の docker ffmpeg で 1280x720 の 90 秒 Ken Burns mp4 にエンコード。取り込み・旧クリップの `video-retired/` 退避は macbook と同じ。
+- API キーは環境変数 `COMFY_API_KEY`、または `~/.config/aoi-visual-rotation/comfy.env`（`COMFY_API_KEY=...`、mode 600）。リポジトリ・ログには書かない。
+- 切替前に無課金の事前確認: `python3 ops/visual-rotation/rotate_visuals.py --check-backend`（キー有効性と workflow のモデル名を `object_info` で検証）
+- 目安費用: 1 クリップ数セント（GPU 実行 数秒〜数十秒）＋月額プラン。週次運用では `--force` / `--fill-to-max` を使わない。
+
 ## shugo での timer 反映
 
 ユニットと wants シンボリックは配備済み。ユーザーセッションの daemon-reload が必要な場合:

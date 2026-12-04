@@ -27,6 +27,7 @@ CONFIG = BASE / "config.json"
 STATE_DIR = BASE / "state"
 LOG_FILE = BASE / "rotation.log"
 ROT_PREFIX = "rot_"
+BACKENDS = ("macbook", "comfy_cloud")
 RETIRED_DIRNAME = "video-retired"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 
@@ -106,15 +107,14 @@ def generate_clip(
     host, wd, img = cfg["mac_host"], cfg["remote_workdir"], cfg["image"]
     seconds = channel_clip_seconds(cfg, ccfg)
     n = seconds * int(cfg["fps"])
-    style = ccfg.get("style_suffix") or cfg.get("style_suffix", "")
-    full_prompt = f"{prompt}, {style}" if style else prompt
+    prompt_txt = full_prompt(cfg, ccfg, prompt)
     png, mp4 = f"{stem}.png", f"{stem}.mp4"
     q = shlex.quote
     script = " && ".join([
         f"export PATH={q(cfg['remote_path'])}",
         f"mkdir -p {q(wd)}",
         f"cd {q(wd)}",
-        f"{q(img['command'])} --prompt {q(full_prompt)} --width {int(img['width'])} --height {int(img['height'])}"
+        f"{q(img['command'])} --prompt {q(prompt_txt)} --width {int(img['width'])} --height {int(img['height'])}"
         f" --steps {int(img['steps'])} --seed {int(seed)} -q {int(img['quantize'])} --output {q(png)} >/dev/null 2>&1",
         f"ffmpeg -v error -y -loop 1 -framerate {int(cfg['fps'])} -i {q(png)} -frames:v {n} -vf {q(build_vf(cfg, ccfg))}"
         f" -c:v libx264 -crf {int(cfg['crf'])} -r {int(cfg['fps'])} -an -movflags +faststart {q(mp4)}",
@@ -124,7 +124,13 @@ def generate_clip(
     ])
     out = ssh(host, script, timeout=1800)
     probe_txt, _, tail = out.partition("@@SHA@@")
-    probe = json.loads(probe_txt)
+    sha, size = tail.split()
+    validate_clip(cfg, json.loads(probe_txt), seconds, int(size))
+    return f"{wd}/{mp4}", sha
+
+
+def validate_clip(cfg: dict, probe: dict, seconds: int, size: int) -> None:
+    """Shared output contract for every backend: 1280x720 video-only, exact length, size cap."""
     streams = probe.get("streams", [])
     dur = float(probe.get("format", {}).get("duration", 0))
     if [s.get("codec_type") for s in streams] != ["video"]:
@@ -133,10 +139,44 @@ def generate_clip(
         raise RuntimeError(f"unexpected size: {streams[0]}")
     if abs(dur - seconds) > 1:
         raise RuntimeError(f"unexpected duration: {dur}")
-    sha, size = tail.split()
     if int(size) > int(cfg["max_clip_bytes"]):
         raise RuntimeError(f"clip too large: {size} bytes")
-    return f"{wd}/{mp4}", sha
+
+
+def full_prompt(cfg: dict, ccfg: dict, prompt: str) -> str:
+    style = ccfg.get("style_suffix") or cfg.get("style_suffix", "")
+    return f"{prompt}, {style}" if style else prompt
+
+
+def backend_of(cfg: dict) -> str:
+    b = cfg.get("backend", "macbook")
+    if b not in BACKENDS:
+        raise ValueError(f"unknown backend {b!r} (expected one of {BACKENDS})")
+    return b
+
+
+def produce_clip(
+    cfg: dict, ch: str, prompt: str, seed: int, stem: str, ccfg: dict, video_dir: Path
+) -> tuple[Path, str]:
+    """Generate one clip with the configured backend and install it into video_dir."""
+    if backend_of(cfg) == "comfy_cloud":
+        import comfy_cloud  # stdlib-only sibling module
+
+        work = Path(cfg["comfy_cloud"].get("work_dir") or STATE_DIR / "comfy-work").expanduser()
+        return comfy_cloud.produce_clip(
+            cfg,
+            ccfg,
+            full_prompt(cfg, ccfg, prompt),
+            seed,
+            stem,
+            video_dir,
+            work,
+            build_vf=build_vf,
+            validate=lambda probe, secs, size: validate_clip(cfg, probe, secs, size),
+            seconds=channel_clip_seconds(cfg, ccfg),
+        )
+    remote, sha = generate_clip(cfg, ch, prompt, seed, stem, ccfg)
+    return fetch_clip(cfg, remote, sha, video_dir, f"{stem}.mp4"), sha
 
 
 def fetch_clip(cfg: dict, remote: str, sha: str, video_dir: Path, name: str) -> Path:
@@ -224,8 +264,7 @@ def _generate_one(
         would = retire_old(video_dir, max(keep - 1, 0), True)
         log.info("%s: would move to %s/ after install (keep=%d): %s", ch, RETIRED_DIRNAME, keep, would)
         return
-    remote, sha = generate_clip(cfg, ch, prompts[idx], seed, stem, ccfg)
-    final = fetch_clip(cfg, remote, sha, video_dir, f"{stem}.mp4")
+    final, sha = produce_clip(cfg, ch, prompts[idx], seed, stem, ccfg, video_dir)
     log.info("%s: installed %s (%d bytes, sha256=%s)", ch, final.name, final.stat().st_size, sha[:12])
     # Replace-when-full: move oldest clips (any name) to video-retired/; never delete.
     retired = retire_old(video_dir, keep, False, protect=final.name)
@@ -284,6 +323,24 @@ def run_channel(
     _generate_one(cfg, ch, ccfg, state, state_path, video_dir, keep, dry_run)
 
 
+def check_backend(cfg: dict) -> int:
+    if backend_of(cfg) != "comfy_cloud":
+        log.info("check-backend: macbook backend has no preflight; use --dry-run")
+        return 0
+    import comfy_cloud
+
+    try:
+        problems = comfy_cloud.check_backend(cfg)
+    except Exception as e:
+        log.error("check-backend: %s", e)
+        return 1
+    for p in problems:
+        log.error("check-backend: %s", p)
+    if not problems:
+        log.info("check-backend: ok (key accepted, workflow models available)")
+    return 1 if problems else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--channel", action="append", help="limit to channel (repeatable)")
@@ -294,6 +351,11 @@ def main() -> int:
         help="generate rot_*.mp4 until total *.mp4 reaches max_rotation_clips",
     )
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--check-backend",
+        action="store_true",
+        help="free preflight of the configured backend (no generation), then exit",
+    )
     args = ap.parse_args()
     logging.basicConfig(
         level=logging.INFO,
@@ -301,6 +363,9 @@ def main() -> int:
         handlers=[logging.FileHandler(LOG_FILE), logging.StreamHandler(sys.stdout)],
     )
     cfg = load_json(CONFIG, None)
+    log.info("backend: %s", backend_of(cfg))
+    if args.check_backend:
+        return check_backend(cfg)
     rc = 0
     for ch, ccfg in cfg["channels"].items():
         if args.channel and ch not in args.channel:
