@@ -1,8 +1,10 @@
 [Unit]
-Description=One-shot: Suno download quota reset check (2026-11-28 20:07 JST)
+Description=One-shot: Suno download quota reset check (2026-12-28 20:07 JST, cycle C2 start)
 
 [Timer]
-OnCalendar=2026-11-28 20:07:00 Asia/Tokyo
+# PLAN-2026-12: reset at 28th 10:58 UTC (19:58 JST). Check 9 min later.
+# 2026-11-28 20:07 JST (C1) already ran. Next month: update with PLAN-2027-01.
+OnCalendar=2026-12-28 20:07:00 Asia/Tokyo
 Persistent=true
 
 [Install]
