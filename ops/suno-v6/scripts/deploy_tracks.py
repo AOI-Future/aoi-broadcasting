@@ -52,10 +52,15 @@ def _docker_rm(path: Path) -> None:
     subprocess.run(cmd, check=True)
 
 
-def prune(music_dir: Path, limit: int, dry_run: bool) -> list[str]:
+def prune(music_dir: Path, limit: int, dry_run: bool, pending: int = 0) -> list[str]:
+    """Remove oldest tracks beyond `limit`.
+
+    `pending` counts additions not yet on disk (dry-run), so the preview
+    matches what a real run would prune.
+    """
     tracks = list_tracks(music_dir)
     removed: list[str] = []
-    overflow = len(tracks) - limit
+    overflow = len(tracks) + pending - limit
     if overflow <= 0:
         return removed
     for path in tracks[:overflow]:
@@ -98,7 +103,8 @@ def _docker_copy(src: Path, dest: Path) -> None:
 def deploy_file(src: Path, music_dir: Path, dry_run: bool) -> str:
     if src.suffix.lower() not in AUDIO_EXTS:
         raise SystemExit(f"unsupported audio extension: {src}")
-    dest = music_dir / src.name
+    # main.py source_tracks() globs lowercase extensions only.
+    dest = music_dir / (src.stem + src.suffix.lower())
     if dest.exists() and dest.stat().st_size == src.stat().st_size:
         print(f"skip existing same-size {dest.name}")
         return dest.name
@@ -166,7 +172,10 @@ def main() -> int:
             if not src.is_file():
                 raise SystemExit(f"missing source: {src}")
             added.append(deploy_file(src, music_dir, args.dry_run))
-    removed = prune(music_dir, args.limit, args.dry_run)
+    pending = 0
+    if args.dry_run:
+        pending = len({name for name in added if not (music_dir / name).exists()})
+    removed = prune(music_dir, args.limit, args.dry_run, pending)
     active = len(list_tracks(music_dir)) if not args.dry_run else max(
         0, len(list_tracks(music_dir)) - len(removed) + len(added)
     )
