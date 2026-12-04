@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly AOI catalog/visual maintenance (Monday 03:15 JST)
+
+[Timer]
+OnCalendar=Mon *-*-* 03:15:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

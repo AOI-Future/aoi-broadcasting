@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly NICTIA Radio Suno batch (Mon 10:07 JST; dates gated by weekly-batch-dates.txt)
+
+[Timer]
+OnCalendar=Mon *-*-* 10:07:00 Asia/Tokyo
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,28 @@
+<SONG_PROMPT>
+<HEADER>
+[TITLE: {{TITLE}}]
+[STYLE: Instrumental Liquid Drum and Bass, Liquid Funk, Atmospheric DnB]
+[MOOD: Focused, Calm Momentum, Late-Night Study, Floating]
+[TEMPO: {{BPM}} BPM, Breakbeat DnB Pulse, Rolling Hats]
+[INSTRUMENTATION: Processed Breakbeats, Warm Reese Bass, Controlled Sub, Rhodes, Analog Pads, Soft Plucks]
+</HEADER>
+
+<CORE-SOUND-ATTRIBUTES>
+[DRUMS: Crisp processed breakbeats, light Amen flavor, tight snare with short room, ghosted hats, soft ride washes in breakdowns]
+[BASS: Warm Reese with filter movement, controlled sine sub underneath, liquid sliding phrases]
+[KEYS: Lush Rhodes chord beds, soft voice-leading]
+[SYNTH: Evolving analog pads, delicate delayed plucks as ear-candy]
+[FX: Wide stereo, tasteful reverb tails, gentle pad sidechain]
+[MIX: Clean low end, work-friendly dynamics, no aggressive limiting]
+[VOCALS: None — fully instrumental]
+</CORE-SOUND-ATTRIBUTES>
+
+<STRUCTURE>
+[INTRO: 16 bars | pad bed, filtered breaks fade in, bass enters late]
+[DROP_A: 32 bars | full liquid roll, warm Reese, Rhodes accents]
+[BREAKDOWN: 16 bars | drums thin, pads and Rhodes foreground, soft plucks]
+[DROP_B: 32 bars | return roll with slight uplift, extra hat detail]
+[OUTRO: 16 bars | filter close, pads remain, clean stop]
+[End | clean ending]
+</STRUCTURE>
+</SONG_PROMPT>

@@ -1,0 +1,21 @@
+{
+  "channel": "ch2",
+  "week": "2026-W48",
+  "batch": "friday-catchup",
+  "recorded_at": "2026-11-27T07:18:12+09:00",
+  "active_count": 40,
+  "added": [
+    {"title": "Underwater City Lights", "clip_id": "7e9289ee-e692-4209-acab-c497f456f763", "file": "suno_20261127_Underwater_City_Lights_7e9289ee.wav"},
+    {"title": "Fog Harbor Pulse", "clip_id": "b8800715-b4d5-4cb5-bf6b-1ec99fbf489d", "file": "suno_20261127_Fog_Harbor_Pulse_b8800715.wav"},
+    {"title": "Glass Elevator Rain", "clip_id": "9af8323b-47e6-4e9e-a9d7-e3a47dc7b732", "file": "suno_20261127_Glass_Elevator_Rain_9af8323b.wav"},
+    {"title": "Northern Library Hum", "clip_id": "82e52cf9-4ca0-47da-a8bc-14b2b975796a", "file": "suno_20261127_Northern_Library_Hum_82e52cf9.wav"},
+    {"title": "Velvet Grid Morning", "clip_id": "d3277eab-fa57-489a-b1c4-1bf64bccba5e", "file": "suno_20261127_Velvet_Grid_Morning_d3277eab.wav"},
+    {"title": "Slow Orbit Desk", "clip_id": "3f3024bd-b861-4545-9691-97c253a8c503", "file": "suno_20261127_Slow_Orbit_Desk_3f3024bd.wav"},
+    {"title": "Pine Resin Night", "clip_id": "06e4295f", "file": "suno_20261127_Pine_Resin_Night_06e4295f.wav", "note": "regen; original had vocals/neurofunk"},
+    {"title": "Quiet Ferry Crossing", "clip_id": "981cb064", "file": "suno_20261127_Quiet_Ferry_Crossing_981cb064.wav", "note": "regen; original had vocals"},
+    {"title": "Paper Lantern Drift", "clip_id": "699b5a3b", "file": "suno_20261127_Paper_Lantern_Drift_699b5a3b.wav", "note": "regen; original A had vocals"}
+  ],
+  "skipped": [
+    {"title": "Amber Subway Recess", "reason": "original and regen both had vocal chops"}
+  ]
+}

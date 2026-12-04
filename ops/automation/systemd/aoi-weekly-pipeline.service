@@ -1,0 +1,10 @@
+[Unit]
+Description=AOI Broadcasting weekly catalog prune + visual fill
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/services/aoi-broadcasting/ops/automation/weekly_pipeline.sh
+TimeoutStartSec=7200
+Nice=10

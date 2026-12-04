@@ -1,0 +1,16 @@
+[Unit]
+Description=AOI NICTIA Radio weekly +7/ch Suno batch (claude -p, Sonnet 5.5, as orca-control)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=orca-control
+Group=orca-control
+SupplementaryGroups=docker
+Environment=HOME=/var/lib/orca-control
+WorkingDirectory=/var/lib/orca-control/project/aoi-broadcasting
+ExecStart=/var/lib/orca-control/project/aoi-broadcasting/ops/automation/run_claude_task.sh weekly-batch
+TimeoutStartSec=14400
+Nice=10
+NoNewPrivileges=yes

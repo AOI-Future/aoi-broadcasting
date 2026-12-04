@@ -1,0 +1,49 @@
+<SONG_PROMPT>
+<HEADER>
+[TITLE: {{TITLE}}]
+[STYLE: 1980s Japanese City Pop, Urban Funk, Disco-Funk AOR]
+[MOOD: Summer Evening, Carefree, Urban, Warm, Gently Nostalgic]
+[TEMPO: {{BPM}} BPM, Straight 4/4, Four-on-the-Floor Disco-Funk Pulse with Sixteenth Hats]
+[INSTRUMENTATION: LinnDrum LM-2, Fender Precision Bass, Hammond B-3, Leslie Speaker, Oberheim OB-Xa, Gibson ES-335, Trumpet, Alto Sax, Trombone, Lexicon 224, Roland Dimension D]
+</HEADER>
+
+<CORE-SOUND-ATTRIBUTES>
+[DRUMS: LinnDrum LM-2, tight four-on-the-floor kick, bright gated snare, crisp sixteenth-note hi-hats, light claps, short tom fills]
+[BASS: Fender Precision Bass, fingerstyle, muted staccato notes, locked to kick, warm round tone, no modern sub-bass]
+[KEYS: Hammond B-3 through Leslie, slow-to-fast rotor swells into choruses, drawbar pads in verses]
+[SYNTH: Oberheim OB-Xa strings, wide lush pads, rising string swells]
+[GUITAR: Gibson ES-335, clean jazzy chord comping, ninth and thirteenth voicings, light sixteenth-note muted strums]
+[HORNS: Tight brass section with trumpet, alto sax, and trombone, punchy unison hits, short sax answer phrases]
+[VOCALS: Japanese male-female duet, call-and-response verses, unison chorus, close thirds harmonies, warm relaxed delivery]
+[FX: Lexicon 224 hall, Roland Dimension D widening on pads and guitar]
+[MIX: Glossy SSL bus compression, wide stereo pads, clear lead vocal, polished 1980s studio sheen]
+</CORE-SOUND-ATTRIBUTES>
+
+<STRUCTURE>
+[INTRO: 8 bars | soft pads, kick enters mid-intro, light brass hit]
+{{INTRO_LINES}}
+
+[VERSE_1: 16 bars | close conversational duet, dry pulse, slow Leslie]
+{{VERSE_1}}
+
+[PRE_CHORUS: 8 bars | rising, claps enter, Leslie spins up]
+{{PRE_CHORUS}}
+
+[CHORUS: 16 bars | unison duet, full LinnDrum groove, wide OB-Xa, brass hits]
+{{CHORUS}}
+
+[VERSE_2: 16 bars | swapped lead gender vs verse 1, lighter groove]
+{{VERSE_2}}
+
+[BRIDGE: 8 bars | tender close-harmony, thinner drums]
+{{BRIDGE}}
+
+[FINAL_CHORUS: 16 bars | biggest lift, stacked thirds, ad-libs]
+{{CHORUS}}
+
+[OUTRO: 8 bars | thin to kick and hats, soft hum]
+{{OUTRO_LINES}}
+
+[End | clean ending]
+</STRUCTURE>
+</SONG_PROMPT>

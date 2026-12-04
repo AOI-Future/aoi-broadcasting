@@ -1,0 +1,16 @@
+[Unit]
+Description=AOI Suno download quota reset check (claude -p, Sonnet 5.5, as orca-control)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=orca-control
+Group=orca-control
+SupplementaryGroups=docker
+Environment=HOME=/var/lib/orca-control
+WorkingDirectory=/var/lib/orca-control/project/aoi-broadcasting
+ExecStart=/var/lib/orca-control/project/aoi-broadcasting/ops/automation/run_claude_task.sh reset-check
+TimeoutStartSec=3600
+Nice=10
+NoNewPrivileges=yes

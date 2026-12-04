@@ -1,0 +1,94 @@
+<SONG_PROMPT>
+<HEADER>
+[TITLE: ミッドナイト・プロムナード]
+[STYLE: 1980s Japanese City Pop, Urban Funk, Nighttime AOR]
+[MOOD: Sophisticated, Romantic, Sleek, Bittersweet]
+[TEMPO: 114 BPM, Straight 4/4, Tight Sixteenth-Note Groove]
+[INSTRUMENTATION: LinnDrum LM-2, Yamaha DX7, Yamaha CP-70B, Roland Juno-60, Prophet-5, Fender Jazz Bass, Fender Stratocaster, Yamaha REV7, Roland SDE-3000]
+</HEADER>
+
+<CORE-SOUND-ATTRIBUTES>
+[DRUMS: LinnDrum LM-2, tight kick, bright gated snare, crisp sixteenth-note hi-hats, restrained tom fills]
+[BASS: Fender Jazz Bass, bridge pickup focus, fingerstyle, melodic syncopation, octave fills, light compression]
+[KEYS: Yamaha DX7 electric piano, CP-70B chord attacks, rich ninth and thirteenth voicings]
+[SYNTH: Juno-60 glassy pads, Prophet-5 brass stabs, short analog lead phrases]
+[GUITAR: Fender Stratocaster, clean compressor, sharp sixteenth-note cutting, Boss CE-2 chorus, SDE-3000 delay]
+[VOCALS: Japanese male tenor, smooth and controlled, intimate verses, strong upper register, layered chorus harmonies]
+[FX: Yamaha REV7 plate, stereo delay, subtle tape saturation, distant city traffic]
+[MIX: Polished 1980s console tone, tight low end, bright guitar presence, wide harmonies, no modern sub-bass]
+</CORE-SOUND-ATTRIBUTES>
+
+<STRUCTURE>
+[INTRO: 8 bars, KICK_ROLE: Enter after four bars with tight pulse, BASS_ROLE: Play rising syncopated pickup, SYNTH_ROLE: DX7 chords and Prophet-5 hook, VOCAL_ROLE: Soft harmony ad-libs, FX_ROLE: Night traffic and short delay]
+ああ　まちのひが
+ああ　ほどけてく
+
+[VERSE_1: 16 bars, KICK_ROLE: Dry controlled groove, BASS_ROLE: Melodic syncopated line, SYNTH_ROLE: DX7 ninth chords and CP-70B accents, VOCAL_ROLE: Smooth conversational delivery, FX_ROLE: Short plate reverb]
+ガラスの　むこうで
+ネオンが　にじんだ
+きみは　なにもいわず
+ゆびで　よるをなぞる
+
+のみかけの　カクテル
+こおりが　おとをたて
+ちかすぎる　よこがお
+みないふりを　した
+
+[PRE_CHORUS: 8 bars, KICK_ROLE: Add open hi-hat and snare lift, BASS_ROLE: Rise through chord inversions, SYNTH_ROLE: Prophet-5 brass and CP-70B stabs, VOCAL_ROLE: Build with soft backing responses, FX_ROLE: Reverse cymbal]
+もう　かえれない
+ふりなら　しなくていい
+このまちの　ざわめきに
+こたえを　あずけよう
+
+[CHORUS: 16 bars, KICK_ROLE: Full LinnDrum groove with light claps, BASS_ROLE: Octave movement and flowing fills, SYNTH_ROLE: Juno-60 pad and bright brass layers, VOCAL_ROLE: Open lead with stacked harmonies, FX_ROLE: Wide plate and stereo delay]
+ミッドナイト・プロムナード
+きみと　あるいてく
+よるかぜより　しずかに
+こいが　ほどけてく
+
+ミッドナイト・プロムナード
+ことばは　いらない
+あさが　くるそのまえに
+ほんとうを　みせて
+
+[POST_CHORUS: 8 bars, KICK_ROLE: Maintain groove with short fill, BASS_ROLE: Repeat octave hook, SYNTH_ROLE: Prophet-5 melodic response, VOCAL_ROLE: Falsetto ad-libs, FX_ROLE: Delay throws]
+stay tonight
+そばにいて
+stay tonight
+まだ　かえらないで
+
+[VERSE_2: 16 bars, KICK_ROLE: Reduce claps for lighter groove, BASS_ROLE: Play descending counterline, SYNTH_ROLE: Rhodes-like DX7 and Juno pad, VOCAL_ROLE: Intimate reflective phrasing, FX_ROLE: Soft room ambience]
+タクシーの　ライトが
+みずたまりを　すべる
+とけいを　はずしたら
+じかんも　うそになる
+
+きみの　そのえがお
+だれにも　みせないで
+むじゃきさの　うらがわ
+ぼくだけに　おしえて
+
+[BRIDGE: 8 bars, KICK_ROLE: Half-time groove for four bars, BASS_ROLE: Sustain then climb upward, SYNTH_ROLE: CP-70B ballad chords and Juno shimmer, VOCAL_ROLE: Restrained falsetto with emotional lift, FX_ROLE: Long REV7 plate]
+もしも　あしたには
+ちがう　ふたりでも
+いまだけは　このよるを
+こわさずに　いたい
+
+[FINAL_CHORUS: 16 bars, KICK_ROLE: Maximum groove with open hi-hats and tom fills, BASS_ROLE: Expanded octave line, SYNTH_ROLE: Full electric piano pad and brass layers, VOCAL_ROLE: Strong upper-register lead with dense harmonies, FX_ROLE: Wide stereo plate]
+ミッドナイト・プロムナード
+きみと　あるいてく
+よるかぜより　しずかに
+こいが　ほどけてく
+
+ミッドナイト・プロムナード
+ふたりを　かくして
+あさが　くるそのまえに
+こころを　みせて
+
+[OUTRO: 12 bars, KICK_ROLE: Gradually fade rhythm layers, BASS_ROLE: Repeat descending turnaround, SYNTH_ROLE: Prophet-5 lead over Juno-60 pad, VOCAL_ROLE: Soft title repetition and falsetto ad-libs, FX_ROLE: City ambience and analog fade-out]
+ミッドナイト
+プロムナード
+stay tonight
+このままで
+</STRUCTURE>
+</SONG_PROMPT>
