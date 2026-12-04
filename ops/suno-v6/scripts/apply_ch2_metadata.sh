@@ -17,8 +17,15 @@ fi
 while IFS= read -r line; do
   [[ -z "$line" || "$line" =~ ^# ]] && continue
   key="${line%%=*}"
-  if grep -q "^${key}=" "$ENV_FILE"; then
-    sed -i "s|^${key}=.*|${line}|" "$ENV_FILE"
+  if KEY="$key" awk 'index($0, ENVIRON["KEY"] "=") == 1 { found = 1 } END { exit !found }' "$ENV_FILE"; then
+    # Literal replacement (no sed): values may contain &, |, \ etc.
+    tmp="$(mktemp "$ENV_FILE.XXXXXX")"
+    KEY="$key" LINE="$line" awk '
+      index($0, ENVIRON["KEY"] "=") == 1 { print ENVIRON["LINE"]; next }
+      { print }
+    ' "$ENV_FILE" > "$tmp"
+    cat "$tmp" > "$ENV_FILE"   # keep inode/permissions of the live env file
+    rm -f "$tmp"
   else
     printf '\n%s\n' "$line" >> "$ENV_FILE"
   fi

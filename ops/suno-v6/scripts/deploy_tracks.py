@@ -86,7 +86,11 @@ def _docker_copy(src: Path, dest: Path) -> None:
         "alpine:3.20",
         "sh",
         "-c",
-        f"cp /src/{src.name} /data/{dest.name} && chown 1000:1000 /data/{dest.name} && chmod 644 /data/{dest.name}",
+        # Filenames are passed as positional args so spaces/metacharacters stay literal.
+        'cp -- "/src/$1" "/data/$2" && chown 1000:1000 "/data/$2" && chmod 644 "/data/$2"',
+        "sh",
+        src.name,
+        dest.name,
     ]
     subprocess.run(cmd, check=True)
 
