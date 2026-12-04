@@ -106,17 +106,34 @@ class ClientTests(unittest.TestCase):
         self.assertNotIn("X-API-Key", fake.calls[1][2])
 
     def test_check_backend_reports_missing_models(self):
-        def info(m, u):
-            cls = u.rsplit("/", 1)[1]
-            field = {"UNETLoader": "unet_name", "CLIPLoader": "clip_name", "VAELoader": "vae_name"}[cls]
-            choices = [] if cls == "VAELoader" else None
-            spec = ["COMBO", {"options": choices}] if choices is not None else [[
+        full = {}
+        for cls, field in {"UNETLoader": "unet_name", "CLIPLoader": "clip_name",
+                           "VAELoader": "vae_name"}.items():
+            spec = ["COMBO", {"options": []}] if cls == "VAELoader" else [[
                 "z_image_turbo_bf16.safetensors", "qwen_3_4b.safetensors"]]
-            return ok_json({cls: {"input": {"required": {field: spec}}}})
-        c, _ = self.client([(lambda m, u: "/object_info/" in u, info)])
+            full[cls] = {"input": {"required": {field: spec}}}
+        full["KSampler"] = {"input": {"required": {}}}
+        c, fake = self.client([(lambda m, u: u.endswith("/api/object_info"), ok_json(full))])
         probs = cc.check_backend({"comfy_cloud": CONFIG["comfy_cloud"]}, client=c)
         self.assertEqual(len(probs), 1)
         self.assertIn("VAELoader.vae_name", probs[0])
+        # full listing fetched exactly once for all classes
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_object_info_uses_full_listing_and_caches(self):
+        full = {"UNETLoader": {"input": {}}, "VAELoader": {"input": {"x": 1}}}
+        c, fake = self.client([(lambda m, u: u.endswith("/api/object_info"), ok_json(full))])
+        self.assertEqual(c.object_info("UNETLoader"), {"UNETLoader": {"input": {}}})
+        self.assertEqual(c.object_info("VAELoader"), {"VAELoader": {"input": {"x": 1}}})
+        self.assertEqual(c.object_info("NoSuchNode"), {})
+        self.assertEqual(len(fake.calls), 1)
+        self.assertTrue(fake.calls[0][1].endswith("/api/object_info"))
+        self.assertNotIn("/api/object_info/", fake.calls[0][1])
+
+    def test_object_info_error_propagates(self):
+        c, _ = self.client([(lambda m, u: "/api/object_info" in u, (401, {}, b"{}"))])
+        with self.assertRaises(cc.ComfyError):
+            c.object_info("UNETLoader")
 
 
 class ProduceClipTests(unittest.TestCase):

@@ -110,6 +110,7 @@ class Client:
         self._key = api_key
         self.http = http_fn
         self.sleep = sleep
+        self._object_info_all = None  # full /api/object_info, cached for this run
 
     def _hdr(self, extra: dict | None = None) -> dict:
         return {"X-API-Key": self._key, **(extra or {})}
@@ -121,7 +122,15 @@ class Client:
         return json.loads(body or b"{}")
 
     def object_info(self, node_class: str) -> dict:
-        return self._get_json(f"/api/object_info/{urllib.parse.quote(node_class)}")
+        """Return {node_class: info} or {} if the class is unknown.
+
+        Comfy Cloud does not serve /api/object_info/{class} (404), so the full
+        listing is fetched once and cached for the lifetime of this client.
+        """
+        if self._object_info_all is None:
+            self._object_info_all = self._get_json("/api/object_info")
+        info = self._object_info_all.get(node_class)
+        return {node_class: info} if info is not None else {}
 
     def submit(self, workflow: dict) -> str:
         st, _, body = self.http("POST", self.base + "/api/prompt",
