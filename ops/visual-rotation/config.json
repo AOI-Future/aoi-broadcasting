@@ -1,5 +1,6 @@
 {
   "_comment": "Ch1 = 80s anime city-pop, 15s x 6 (~1.5 min), cel-shaded only (no live-action mix). Ch2 = calm liquid abstract, 90s. Motion is one slow elliptical period (no zigzag). post_vf is ffmpeg after zoompan.",
+  "backend": "macbook",
   "mac_host": "macbook",
   "remote_workdir": "project/aoi-visual-rotation/work",
   "remote_path": "/opt/homebrew/bin:/Users/shugo/.local/bin:/usr/bin:/bin",
@@ -23,6 +24,50 @@
     "quantize": 8
   },
   "style_suffix": "no people in foreground, no text, no letters, no karaoke lyrics, no captions, no watermark, no logo, no readable signs",
+  "comfy_cloud": {
+    "_comment": "backend=comfy_cloud: image on Comfy Cloud (paid plan key in env_file, mode 600), zoompan encode locally via docker ffmpeg. Never put the key here.",
+    "base_url": "https://cloud.comfy.org",
+    "api_key_env": "COMFY_API_KEY",
+    "env_file": "~/.config/aoi-visual-rotation/comfy.env",
+    "workflow_file": "workflows/t2i_api.json",
+    "image": {
+      "width": 1920,
+      "height": 1088,
+      "steps": 9
+    },
+    "poll_seconds": 5,
+    "timeout_seconds": 900,
+    "encode_timeout": 1200,
+    "work_dir": "",
+    "ffmpeg_cmd": [
+      "nice",
+      "docker",
+      "run",
+      "--rm",
+      "--user",
+      "1000:1000",
+      "-v",
+      "{work}:{work}",
+      "-w",
+      "{work}",
+      "linuxserver/ffmpeg:version-7.1-cli"
+    ],
+    "ffprobe_cmd": [
+      "nice",
+      "docker",
+      "run",
+      "--rm",
+      "--user",
+      "1000:1000",
+      "-v",
+      "{work}:{work}",
+      "-w",
+      "{work}",
+      "--entrypoint",
+      "ffprobe",
+      "linuxserver/ffmpeg:version-7.1-cli"
+    ]
+  },
   "channels": {
     "ch1": {
       "enabled": true,
