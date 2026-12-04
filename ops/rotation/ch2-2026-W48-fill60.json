@@ -1,0 +1,20 @@
+{
+  "channel": "ch2",
+  "week": "2026-W48",
+  "batch": "catalog-60-fill",
+  "recorded_at": "2026-11-27T10:50:20+09:00",
+  "active_count": 45,
+  "limit": 60,
+  "added": [
+    {"title": "Moonlit Loading Dock", "clip_id": "7d49de02-4145-4ea7-a227-c2d789ee4720", "file": "suno_20261127_Moonlit_Loading_Dock_7d49de02.wav"},
+    {"title": "Cedar Desk After Rain", "clip_id": "43b3a04b-f27d-4268-98f7-1b3f46fde757", "file": "suno_20261127_Cedar_Desk_After_Rain_43b3a04b.wav", "take": "B"},
+    {"title": "Ink Well Evening", "clip_id": "04500ce1-a616-43ad-afe2-43337610de36", "file": "suno_20261127_Ink_Well_Evening_04500ce1.wav"},
+    {"title": "Marble Stairwell Hum", "clip_id": "46fb70e0-8361-46c9-a7ef-7048eb7cb1da", "file": "suno_20261127_Marble_Stairwell_Hum_46fb70e0.wav"},
+    {"title": "Quiet Greenhouse Pulse", "clip_id": "87fc0f58-5e96-450a-b100-9cc86baa2f3c", "file": "suno_20261127_Quiet_Greenhouse_Pulse_87fc0f58.wav"}
+  ],
+  "skipped": [
+    {"title": "Pale Green Monitor", "reason": "both takes had vocal chops / voice-like chants"},
+    {"title": "Copper Kettle Focus", "reason": "both takes had vocals / vocal chops"}
+  ],
+  "pending_titles": ["Soft Circuit Garden"]
+}

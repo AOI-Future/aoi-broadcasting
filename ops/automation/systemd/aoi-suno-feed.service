@@ -1,0 +1,10 @@
+[Unit]
+Description=AOI Broadcasting Suno music feed (interval controlled by config.json)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/services/aoi-broadcasting/ops/suno-feed/suno_feed.py
+TimeoutStartSec=3600
+Nice=10

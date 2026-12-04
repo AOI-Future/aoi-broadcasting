@@ -1,0 +1,10 @@
+[Unit]
+Description=aoi-broadcasting visual rotation (generate loop clips on Mac)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/services/aoi-broadcasting/ops/visual-rotation/rotate_visuals.py
+TimeoutStartSec=3600
+Nice=10

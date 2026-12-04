@@ -1,0 +1,73 @@
+{
+  "_comment": "Ch1 = 80s anime city-pop, 15s x 8 (~2 min), cel-shaded only (no live-action mix). Ch2 = calm liquid abstract, 90s. Motion is one slow elliptical period (no zigzag). post_vf is ffmpeg after zoompan.",
+  "mac_host": "macbook",
+  "remote_workdir": "project/aoi-visual-rotation/work",
+  "remote_path": "/opt/homebrew/bin:/Users/shugo/.local/bin:/usr/bin:/bin",
+  "interval_days": 7,
+  "max_rotation_clips": 6,
+  "clip_seconds": 90,
+  "fps": 12,
+  "crf": 28,
+  "max_clip_bytes": 9000000,
+  "motion": {
+    "zoom_base": 1.02,
+    "zoom_amp": 0.03,
+    "pan_x": 0.008,
+    "pan_y": 0.005
+  },
+  "image": {
+    "command": "mflux-generate-z-image-turbo",
+    "width": 1920,
+    "height": 1088,
+    "steps": 9,
+    "quantize": 8
+  },
+  "style_suffix": "no people in foreground, no text, no letters, no karaoke lyrics, no captions, no watermark, no logo, no readable signs",
+  "channels": {
+    "ch1": {
+      "enabled": true,
+      "clip_seconds": 15,
+      "max_rotation_clips": 8,
+      "video_dir": "/opt/suno-mcp/music_data/ch1/video",
+      "style_suffix": "1980s Japanese anime cel animation still, glossy cel shading, peach and teal palette, original fictional Japanese woman, voluminous 1980s permed hair, winter night city pop, gentle VHS softness, mild CRT hint, NOT photorealistic, NOT live action, NOT 3D CGI, no summer beach, no swimming pool, no palm trees, no sundress, no celebrity likeness, no text, no letters, no karaoke lyrics overlay, no captions, no watermark, no logo, no readable brand signs",
+      "motion": {
+        "zoom_base": 1.015,
+        "zoom_amp": 0.025,
+        "pan_x": 0.006,
+        "pan_y": 0.004
+      },
+      "post_vf": "eq=saturation=0.78:contrast=1.06:brightness=0.03:gamma=1.05,noise=alls=10:allf=t,vignette=PI/5",
+      "prompts": [
+        "1980s anime still of an original fictional woman in a winter taxi passenger seat, three-quarter view looking out a fogged rainy window at pink-teal neon, cream knit sweater, Walkman around her neck, not staring at camera, cel-shaded city pop",
+        "1980s anime still, original fictional woman indoors at a hotel lounge window, winter coat on her shoulders, warm amber lamps, rain on glass, looking slightly off-camera, cel-shaded city pop",
+        "1980s anime close-mid shot of an original fictional woman under a hotel canopy at night, breath in cold air, big hair, red lipstick, looking slightly off-camera toward the bay, cel-shaded city pop winter",
+        "1980s anime night-drive still, original fictional woman in the back seat of a taxi, winter scarf, looking at coastal highway lights, glossy cel shading, peach and teal, gentle VHS softness",
+        "1980s anime still of an original fictional woman walking a wet neon side street in winter, cream knit sweater, Walkman headphones, looking toward shop lights not at camera, cel-shaded city pop",
+        "1980s anime still, original fictional woman in a small winter apartment, cream sweater, vinyl record player, city neon through the window, looking slightly off-camera, cel-shaded city pop",
+        "1980s anime still, original fictional woman seen from behind in a charcoal wool coat at a high-rise window, looking at cold Tokyo bay and a distant bridge at blue hour, she occupies one third of the frame, winter not summer",
+        "1980s anime still, original fictional woman at a late-night cafe booth by a rain-streaked window, coffee cup, neon reflections, looking out not at camera, cel-shaded city pop"
+      ]
+    },
+    "ch2": {
+      "enabled": true,
+      "video_dir": "/opt/suno-mcp/music_data/ch2/video",
+      "style_suffix": "cinematic calm, soft grain, high detail, no people in foreground, no text, no letters, no watermark, no logo",
+      "motion": {
+        "zoom_base": 1.015,
+        "zoom_amp": 0.022,
+        "pan_x": 0.005,
+        "pan_y": 0.0035
+      },
+      "prompts": [
+        "deep underwater scene with flowing light rays and drifting particles, deep blue and teal, calm liquid motion, atmospheric liquid drum and bass mood",
+        "night train window view of a rainy city, raindrops and streaks of blue and violet city lights, melancholic soulful atmosphere",
+        "aurora borealis over a still mountain lake at night, reflections of green and blue ribbons of light, vast and serene",
+        "abstract flowing liquid chrome and ink in deep navy and cyan, soft volumetric light, smooth organic waves, minimal",
+        "misty forest at blue hour with a glowing stream, fireflies, ethereal cyan light, peaceful and deep",
+        "futuristic city skyline at night reflected in calm water, cool blue and magenta glow, light fog, liquid atmosphere",
+        "quiet server room bokeh with soft cyan LED glow and deep shadows, calm late-night focus mood, liquid drum and bass atmosphere",
+        "macro desk lamp pool of warm light on a dark desk with cool window rain bokeh beyond, intimate study mood, no people"
+      ]
+    }
+  }
+}

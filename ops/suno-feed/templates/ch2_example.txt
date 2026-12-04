@@ -1,0 +1,52 @@
+<SONG_PROMPT>
+<HEADER>
+[TITLE: Rainlight Platform]
+[STYLE: Liquid Drum and Bass, Liquid Funk, Soulful Atmospheric Breakbeat]
+[MOOD: Soulful, Melancholic, Warm, Hopeful]
+[TEMPO: 174 BPM, Rolling Two-Step Breakbeat, Half-Time Pads Underneath]
+[INSTRUMENTATION: Chopped Vintage Funk Break, Sine Sub Bass, Filtered Reese Bass, Fender Rhodes, Juno-Style String Pads, Glassy Arpeggio Plucks, Flugelhorn, Lexicon-Style Hall Reverb, Ping-Pong Delay]
+[INSTRUMENTAL: No lead vocal, no sung lyrics]
+</HEADER>
+
+<CORE-SOUND-ATTRIBUTES>
+[DRUMS: Chopped vintage funk break resampled into a rolling two-step, soft compressed kick on 1 and the and of 3, crisp rimshot-snare on 2 and 4, swung ghost snares, shuffled sixteenth shakers, ride cymbal drive in drops]
+[BASS: Deep round sine sub locked to the kick and mono below 100 Hz, smooth filtered Reese with slow detune movement, melodic glides following chord roots, warm never aggressive]
+[KEYS: Fender Rhodes with soft tremolo, minor-ninth and major-seventh voicings, gentle sidechain breathing to the kick]
+[SYNTH: Lush Juno-style evolving string pads, glassy arpeggio plucks with dotted-eighth delay, soft Prophet-style lead melody carrying the hook]
+[TEXTURE: Rain on glass, distant station ambience, vinyl crackle, flugelhorn answering phrases in the breakdown]
+[VOCALS: Wordless ethereal female vocal chops, pitched and reverb-washed, texture only, never words]
+[FX: Long Lexicon-style hall on pads, ping-pong delay on keys, low-pass filter sweeps and reverse reverb swells into drops, tape-stop cymbal risers]
+[MIX: Clean warm low end, controlled midrange, silky top end, wide stereo pads, gentle master glue, soft-knee limiting, non-fatiguing for long listening]
+</CORE-SOUND-ATTRIBUTES>
+
+<STRUCTURE>
+[INTRO: 32 bars, KICK_ROLE: No kick for 16 bars then filtered break fades in, BASS_ROLE: Sub silent then soft root notes on bar 17, SYNTH_ROLE: Rhodes minor-ninth chords and Juno pad swell, VOCAL_ROLE: Distant wordless chop echoes, FX_ROLE: Rain ambience, vinyl crackle, slow low-pass opening, DJ-friendly clean phrasing]
+[Instrumental]
+[Rain ambience, Rhodes chords, filtered breakbeat fading in]
+
+[BUILD: 16 bars, KICK_ROLE: Break opens up with rising hi-hat density, BASS_ROLE: Reese enters filtered with slow detune, SYNTH_ROLE: Arpeggio plucks climb with dotted-eighth delay, VOCAL_ROLE: Pitched chop phrase repeats higher, FX_ROLE: Low-pass sweep, reverse reverb swell, tape-stop riser into drop]
+[Instrumental]
+[Filter rising, snare roll building]
+
+[DROP_1: 32 bars, KICK_ROLE: Full rolling two-step with ride cymbal drive, BASS_ROLE: Deep sine sub with melodic glides on chord roots, SYNTH_ROLE: Soft lead melody over Juno strings and Rhodes stabs, VOCAL_ROLE: Ethereal chops answering the lead, FX_ROLE: Subtle pad sidechain pumping, hall reverb tails]
+[Instrumental]
+[Rolling breakbeat, warm sub bass, soulful lead melody]
+
+[BREAKDOWN: 16 bars, KICK_ROLE: Drums drop out, sparse brushed ghost hits only, BASS_ROLE: Long sustained sub notes, SYNTH_ROLE: Rhodes solo chords with orchestral string swells, VOCAL_ROLE: Soft breathy ooh pad under chords, FX_ROLE: Rain returns, flugelhorn answering phrases, long hall reverb]
+[Instrumental]
+[Strings swell, flugelhorn phrase, rain on glass]
+
+[BUILD_2: 8 bars, KICK_ROLE: Half-time break returning with snare lift, BASS_ROLE: Reese rising through filter, SYNTH_ROLE: Arpeggio doubles in octave, VOCAL_ROLE: Chop phrase pitched up, FX_ROLE: Reverse cymbal and white-noise riser]
+[Instrumental]
+[Short build, reverse cymbal]
+
+[DROP_2: 32 bars, KICK_ROLE: Maximum rolling groove with open-hat lifts and tom fills every 8 bars, BASS_ROLE: Sub and Reese layered with expanded glides, SYNTH_ROLE: Lead melody harmonized with string pad counterline, VOCAL_ROLE: Layered ethereal chops in stereo, FX_ROLE: Ping-pong delay throws on keys, wide hall]
+[Instrumental]
+[Full rolling breakbeat, harmonized lead, lush strings]
+
+[OUTRO: 32 bars, KICK_ROLE: Break thins out gradually and filters away in last 8 bars, BASS_ROLE: Sub repeats root turnaround then fades, SYNTH_ROLE: Rhodes chords and Juno pad alone, VOCAL_ROLE: Final distant chop echo, FX_ROLE: Rain ambience and slow low-pass close, DJ-friendly clean ending]
+[Instrumental]
+[Breakbeat filtering out, Rhodes and rain fade]
+[End]
+</STRUCTURE>
+</SONG_PROMPT>

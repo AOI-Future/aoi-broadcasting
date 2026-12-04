@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily check for aoi-broadcasting visual rotation (interval in config.json)
+
+[Timer]
+OnCalendar=*-*-* 05:30:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

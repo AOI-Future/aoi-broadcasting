@@ -1,0 +1,107 @@
+{
+  "_comment": "バックアップ無人ドリップ用。2026-12は週次（このスレッド）が正本のため channels.*.enabled=false。再開するなら enabled を true に戻す。prompt_mode: custom / description / style。",
+  "defaults": {
+    "interval_days": 2,
+    "songs_per_run": 1,
+    "model": "",
+    "format": "wav",
+    "duration": 240,
+    "min_free_gb": 20,
+    "min_downloads_reserve": 5,
+    "prompt_mode": "custom",
+    "author_model": "claude-sonnet-5-5",
+    "author_retries": 2,
+    "avoid_recent_titles": 30,
+    "max_active_tracks": 60,
+    "controls": {},
+    "footer": {
+      "text": "© 2026 Shugo Nozaki All Rights Reserved Unauthorized use, reproduction, or distribution of lyrics, prompts, or associated material is strictly prohibited / 歌詞・プロンプト・関連資料の無断使用・複製・配布を固く禁じます。",
+      "append_to_style": true,
+      "append_to_lyrics": true
+    }
+  },
+  "channels": {
+    "ch1": {
+      "enabled": false,
+      "music_dir": "/opt/suno-mcp/music_data/ch1",
+      "instrumental": false,
+      "vocal_gender": "male",
+      "title_prefix": "",
+      "mode": "description",
+      "description": "Sophisticated 1980s Japanese city pop with a Japanese vocal. Night drive, Rhodes/DX7, Jazz Bass, clean guitar cutting, polished analog mix.",
+      "negative_style": "trap drums, EDM drops, huge sub-bass, aggressive mastering, lo-fi, distorted guitars, autotune, modern pop-punk",
+      "controls": {},
+      "custom": {
+        "genre_brief": "High-end 1980s Japanese city pop / AOR / urban funk in the lineage of polished Tokyo studio records (original material only; never name or imitate real artists or songs). Night-time urban romance, sleek and bittersweet, non-fatiguing for 24/7 radio.",
+        "lyrics_language": "Japanese. Hiragana-heavy with sparse simple kanji and occasional short English hook words. Separate phrases inside a line with a full-width space (　). 2-4 lines per section block. Avoid clichés repeated from recent titles.",
+        "vocal_options": [
+          "Smooth Japanese male tenor, intimate verses, controlled upper register, restrained falsetto, stacked chorus harmonies",
+          "Airy Japanese female alto, breathy low verses, clear bell-like chorus, double-tracked hooks, light vibrato",
+          "Japanese male-female duet, call-and-response verses, unison chorus, close thirds harmonies"
+        ],
+        "tempo_bpm": [100, 122],
+        "groove_options": ["Straight 4/4, Tight Sixteenth-Note Groove", "Laid-back 4/4 shuffle-sixteenth feel", "Four-on-the-floor disco-funk pulse with sixteenth hats"],
+        "palette": {
+          "drums": ["LinnDrum LM-2 with tight kick, bright gated snare, crisp 16th-note hi-hats, light claps", "Oberheim DMX with dry punchy kick, rimshot backbeat, open-hat accents", "live studio drum kit with ghost-note snare, half-open hi-hat chick, tom fills into chorus", "Roland TR-707 layered with live tambourine and congas"],
+          "bass": ["Fender Jazz Bass with melodic syncopation and octave fills", "Fender Precision Bass fingerstyle with muted staccato", "slap-and-pop electric bass with ghost notes in the chorus", "Minimoog synth bass doubling fretless bass lines"],
+          "keys": ["Yamaha DX7 electric piano (E.PIANO 1) with chorus", "Fender Rhodes Mark I with tremolo", "Yamaha CP-70B electric grand accents", "Hammond B-3 with Leslie slow-fast swells", "acoustic grand piano jazzy voicings with major-seventh and ninth chords"],
+          "synth": ["Roland Juno-60 pads", "Sequential Prophet-5 brass stabs", "Oberheim OB-Xa strings", "Yamaha CS-80 sweeping leads", "Roland Jupiter-8 arpeggios"],
+          "guitar": ["sharp clean Fender Stratocaster cutting (single-coil, middle position) through Boss CE-2", "Gibson ES-335 jazzy chord comping", "nylon-string guitar fills", "tasteful overdriven lead solo with Roland SDE-3000 delay"],
+          "horns_strings": ["tight brass section (trumpet, alto sax, trombone) hits", "alto saxophone solo with subtone", "lush string section countermelodies", "flugelhorn answering phrases"],
+          "fx": ["Yamaha REV7 plate", "Lexicon 224 hall", "Roland SDE-3000 slapback and dotted-eighth delay", "Boss CE-2 chorus", "Roland Dimension D widening"],
+          "mix": ["warm tape saturation, polished console tone, bright guitar presence, tight low end, distant city ambience", "glossy SSL bus compression, wide stereo pads, clear lead vocal, no modern sub-bass", "analog mastering to half-inch tape, gentle high-end sheen, roomy drums"],
+          "moods": ["Sophisticated, romantic, sleek, bittersweet", "nostalgic, breezy, glittering, hopeful", "midnight, melancholic, elegant, cinematic", "summer evening, carefree, urban, warm"],
+          "themes": ["late-night highway along the bay", "last train missed on purpose", "rooftop lights after rain", "a phone booth call that never connected", "neon reflections in a taxi window", "seaside resort out of season", "a city that sleeps at dawn", "old cassette found in a car"]
+        },
+        "structure": [
+          ["INTRO", 8], ["VERSE_1", 16], ["PRE_CHORUS", 8], ["CHORUS", 16], ["POST_CHORUS", 8],
+          ["VERSE_2", 16], ["BRIDGE", 8], ["FINAL_CHORUS", 16], ["OUTRO", 12]
+        ],
+        "role_keys": ["KICK_ROLE", "BASS_ROLE", "SYNTH_ROLE", "VOCAL_ROLE", "FX_ROLE"],
+        "vocal_sections": ["VERSE_1", "PRE_CHORUS", "CHORUS", "POST_CHORUS", "VERSE_2", "BRIDGE", "FINAL_CHORUS"],
+        "style_example": "114 BPM 1980s Japanese city pop with sleek urban funk and nighttime AOR, Smooth Japanese male tenor with intimate verses, controlled upper register, restrained falsetto, and stacked chorus harmonies, LinnDrum LM-2 with tight kick, bright gated snare, crisp 16th-note hi-hats, and light claps, Fender Jazz Bass with melodic syncopation and octave fills, Yamaha DX7 electric piano, CP-70B accents, Juno-60 pads, Prophet-5 brass, and sharp clean Stratocaster cutting through Boss CE-2 and Roland SDE-3000, Yamaha REV7 plate, warm tape saturation, polished console tone, bright guitar presence, tight low end, and distant city ambience, Sophisticated, romantic, sleek, and bittersweet, No trap drums, EDM drops, huge sub-bass, or aggressive mastering",
+        "banned_terms": ["trap", "dubstep", "808 slide", "autotune"]
+      }
+    },
+    "ch2": {
+      "enabled": false,
+      "music_dir": "/opt/suno-mcp/music_data/ch2",
+      "instrumental": true,
+      "title_prefix": "",
+      "mode": "style",
+      "style": "instrumental liquid drum and bass, 174 bpm, smooth rolling breakbeats, deep warm sub bass, atmospheric pads, soulful jazzy chords, melodic Rhodes and pad leads, uplifting and calm, no vocals",
+      "negative_style": "neurofunk, jump-up, dubstep wobble, four-on-the-floor kick, trap hi-hat rolls, harsh distortion, screeching leads, aggressive mastering, EDM festival drop, lead vocal verses, vocal chops, vocal samples, spoken word, choir, humming, ahh vocals, singing",
+      "controls": {},
+      "custom": {
+        "genre_brief": "Deep, soulful liquid drum & bass (Liquid Funk) for 24/7 focus listening: rolling two-step breakbeats at 172-176 BPM, warm round sub and smooth Reese, jazzy extended chords, lush atmosphere, DJ-friendly long intro/outro. Strictly instrumental — no vocals, vocal chops, or voice-like samples. Original material only; never name or imitate real artists, labels or tracks.",
+        "lyrics_language": "No sung lyrics (instrumental). The lyrics field carries ONLY bracketed meta tags describing arrangement per section, in the same SONG_PROMPT format. Never describe vocals, vocal chops, breaths-as-voice, choir, or humming; melodic hooks are Rhodes/pad/synth only.",
+        "vocal_options": [
+          "no vocals at all, melodic Rhodes and pad leads carry the hook",
+          "no vocals at all, soft synth lead and Rhodes carry the hook",
+          "no vocals at all, piano and evolving pads carry the hook"
+        ],
+        "tempo_bpm": [172, 176],
+        "groove_options": ["Rolling two-step breakbeat, 4/4, half-time feel underneath", "Shuffled two-step with swung ghost snares, 4/4", "Tight two-step with ride-cymbal drive, 4/4"],
+        "palette": {
+          "drums": ["chopped vintage funk break resampled into a rolling two-step with soft compressed kick, crisp rimshot-snare and subtle ghost hits", "tight two-step: punchy kick on 1 and the 'and' of 3, layered snare on 2 and 4, shuffled 16th shakers", "swung breakbeat with ride cymbal, open-hat lifts and tom fills into drops", "live-sounding jazz kit break, brushed ghost notes, crisp snare crack"],
+          "bass": ["deep round sine sub bass locked to the kick, mono below 100 Hz", "smooth filtered Reese bass with slow detune movement, warm not aggressive", "melodic sub bass with glides following the chord roots", "rubbery analog bassline (Moog-style) with gentle filter envelope"],
+          "keys": ["Fender Rhodes with soft tremolo playing minor-ninth and major-seventh voicings", "Wurlitzer stabs with tape wobble", "jazzy acoustic piano chords sidechained softly to the kick", "Yamaha DX7 bell keys"],
+          "synth": ["lush evolving string pads (Juno-style)", "airy supersaw-free analog pad with slow filter sweep", "Prophet-style soft lead melody", "glassy arpeggio plucks with long delay", "warm sawtooth string ensemble swells"],
+          "texture": ["vinyl crackle and rain ambience", "distant city night ambience", "orchestral string swells in breakdowns", "soft saxophone or flugelhorn phrases", "tape-stopped reverse cymbal risers"],
+          "fx": ["Lexicon-style long hall reverb on pads", "dotted-eighth ping-pong delay on keys", "subtle sidechain pumping on pads", "low-pass filter sweeps into drops", "reverse reverb swells before each drop"],
+          "mix": ["clean warm low end, smooth highs, wide stereo pads, gentle master glue, non-fatiguing", "deep sub weight with controlled midrange, soft-knee limiting, silky top end", "analog warmth, tape saturation on drums, spacious atmosphere, no harsh transients"],
+          "moods": ["soulful, uplifting, warm, nocturnal", "melancholic, dreamy, rain-soaked, hopeful", "sunrise, euphoric, gentle, flowing", "deep, introspective, cinematic, calm"],
+          "themes": ["rain on a late-night city", "first light over the sea", "motorway at 3 am", "starfield drift", "autumn forest after rain", "empty platform, last train", "northern lights", "coastal drive at dusk"]
+        },
+        "structure": [
+          ["INTRO", 32], ["BUILD", 16], ["DROP_1", 32], ["BREAKDOWN", 16],
+          ["BUILD_2", 8], ["DROP_2", 32], ["OUTRO", 32]
+        ],
+        "role_keys": ["KICK_ROLE", "BASS_ROLE", "SYNTH_ROLE", "VOCAL_ROLE", "FX_ROLE"],
+        "vocal_sections": [],
+        "style_example": "174 BPM instrumental liquid drum and bass with soulful jazzy atmosphere and deep rolling groove, no vocals, chopped vintage funk break resampled into a rolling two-step with soft compressed kick, crisp rimshot-snare and subtle ghost hits, deep round sine sub bass and smooth filtered Reese with slow detune movement, Fender Rhodes minor-ninth voicings with soft tremolo, lush Juno-style string pads, glassy arpeggio plucks with dotted-eighth delay, vinyl crackle and rain ambience, long hall reverb, low-pass filter sweeps into drops, clean warm low end, wide stereo pads, gentle master glue, Soulful, uplifting, warm, and nocturnal, No neurofunk, jump-up, four-on-the-floor kick, dubstep wobble, vocal chops, or aggressive mastering",
+        "banned_terms": ["neurofunk", "jump-up", "dubstep", "four-on-the-floor", "trap", "vocal chop", "vocal chops", "choir", "humming", "singing"]
+      }
+    }
+  }
+}

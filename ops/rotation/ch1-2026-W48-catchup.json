@@ -1,0 +1,20 @@
+{
+  "channel": "ch1",
+  "week": "2026-W48",
+  "batch": "friday-catchup",
+  "recorded_at": "2026-11-27T07:23:24+09:00",
+  "active_count": 40,
+  "added": [
+    {"title": "湾岸ホテルの朝", "clip_id": "d9fbc455-e85b-4b3d-91fd-3dea0ffa23d3", "file": "suno_20261127_湾岸ホテルの朝_d9fbc455.wav", "take": "A"},
+    {"title": "二階席のシネマ", "clip_id": "3320b113-94ef-4680-9f3a-bac2c6f8e1bd", "file": "suno_20261127_二階席のシネマ_3320b113.wav", "take": "A"},
+    {"title": "カプセルの窓", "clip_id": "3e2e4bcc-63b4-47b0-828d-0deeb58bbccd", "file": "suno_20261127_カプセルの窓_3e2e4bcc.wav", "take": "A"},
+    {"title": "江の島オフシーズン", "clip_id": "45128385-1a0b-43fc-b1d5-7aa04f312fda", "file": "suno_20261127_江の島オフシーズン_45128385.wav", "take": "A"},
+    {"title": "タクシー無線", "clip_id": "fd343552-1a40-4f91-8ae7-ca14243baccc", "file": "suno_20261127_タクシー無線_fd343552.wav", "take": "B", "note": "A had ~60s trailing silence"},
+    {"title": "閉店後のレコード屋", "clip_id": "498dd10e-47f2-4676-9d5a-b28bdb966c7a", "file": "suno_20261127_閉店後のレコード屋_498dd10e.wav", "take": "A"},
+    {"title": "横断歩道", "clip_id": "3cf82a65-e62b-47d4-99bf-a49f80a934a7", "file": "suno_20261127_横断歩道_3cf82a65.wav", "take": "A"},
+    {"title": "ビル風", "clip_id": "dfef9552-1923-48ff-8856-682903f15ceb", "file": "suno_20261127_ビル風_dfef9552.wav", "take": "A"},
+    {"title": "湾岸PA", "clip_id": "a8eff7b6-49ab-43ce-90be-2753bd9e1af0", "file": "suno_20261127_湾岸PA_a8eff7b6.wav", "take": "A"},
+    {"title": "終電あと", "clip_id": "53f887de-bf95-42b4-8669-96df12b83be7", "file": "suno_20261127_終電あと_53f887de.wav", "take": "A"}
+  ],
+  "skipped": []
+}

@@ -1,0 +1,19 @@
+{
+  "channel": "ch1",
+  "week": "2026-W48",
+  "added": [
+    "2026W48_01B_cassette-coastal-drive_0c59fe17.wav",
+    "2026W48_02B_neon-soft-midnight_54d17d39.wav",
+    "2026W48_03A_after-rain-city-walk_1d2f858f.wav",
+    "2026W48_04A_rooftop-sunset-radio_5be347fe.wav",
+    "2026W48_05A_convenience-store-fluorescent_6fdb85b5.wav",
+    "2026W48_06B_highway-glovebox-tape_8489851f.wav",
+    "2026W48_07A_harbor-evening-breeze_9873e85c.wav",
+    "2026W48_08A_station-platform-dusk_5dc26357.wav",
+    "2026W48_09A_balcony-laundry-wind_d187837c.wav",
+    "2026W48_10B_telephone-booth-nostalgia_a825ab20.wav"
+  ],
+  "removed": [],
+  "active_count": 40,
+  "recorded_at": "2026-11-22T21:26:28.884353+00:00"
+}

@@ -1,0 +1,16 @@
+{
+  "channel": "ch1",
+  "week": "2026-W48",
+  "batch": "catalog-60-fill",
+  "recorded_at": "2026-11-27T10:50:20+09:00",
+  "active_count": 45,
+  "limit": 60,
+  "added": [
+    {"title": "屋上プールの冬", "clip_id": "6d72e0a5-5fa1-44d7-8b5c-79798d91a525", "file": "suno_20261127_屋上プールの冬_6d72e0a5.wav", "take": "A"},
+    {"title": "地下街のエスカレーター", "clip_id": "1c37ee05-36b4-4ef2-8f9b-5b3c03ab8b95", "file": "suno_20261127_地下街のエスカレーター_1c37ee05.wav", "take": "A"},
+    {"title": "深夜のドライブスルー", "clip_id": "8797ad41-9b1c-4152-be2d-15813fde73fa", "file": "suno_20261127_深夜のドライブスルー_8797ad41.wav", "take": "A"},
+    {"title": "港の倉庫カフェ", "clip_id": "4305206f-abc2-4cf5-944f-fb0235b8876c", "file": "suno_20261127_港の倉庫カフェ_4305206f.wav", "take": "B", "note": "A was 3:35, rejected for early end"},
+    {"title": "雨の歩道橋", "clip_id": "27aa8667-5fe5-4958-bff8-ce270ee0df1b", "file": "suno_20261127_雨の歩道橋_27aa8667.wav", "take": "A"}
+  ],
+  "pending_titles": ["古い団地の夕景", "コインランドリーの夜", "モノレールの窓"]
+}
