@@ -2,9 +2,11 @@
 """aoi-broadcasting visual rotation.
 
 Generates a still on the Mac (mflux), turns it into a seamless slow zoom/pan loop
-(1280x720, no audio), copies it into music_data/chN/video/ and retires the oldest
-rotation clips. Only files named rot_*.mp4 are ever deleted; user-uploaded videos
-are never touched. The broadcaster picks up new clips at its next cycle.
+(1280x720, no audio), copies it into music_data/chN/video/ and, when the playlist
+is over max_rotation_clips, moves the oldest *.mp4 (any name, rot_* / week_* /
+manual) to music_data/chN/video-retired/. Clips are never deleted. Weekly cadence
+replaces one clip per channel when full (replace-when-full). The broadcaster picks
+up the change at its next cycle; no container restart is needed.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ CONFIG = BASE / "config.json"
 STATE_DIR = BASE / "state"
 LOG_FILE = BASE / "rotation.log"
 ROT_PREFIX = "rot_"
+RETIRED_DIRNAME = "video-retired"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 
 log = logging.getLogger("visual-rotation")
@@ -153,13 +156,28 @@ def fetch_clip(cfg: dict, remote: str, sha: str, video_dir: Path, name: str) -> 
     return final
 
 
-def retire_old(video_dir: Path, keep: int, dry_run: bool) -> list[str]:
-    clips = sorted((p for p in video_dir.glob(f"{ROT_PREFIX}*.mp4") if p.is_file()),
-                   key=lambda p: p.stat().st_mtime)
-    victims = clips[:-keep] if keep > 0 and len(clips) > keep else []
-    for p in victims:
-        if not dry_run:
-            p.unlink()
+def retired_dir(video_dir: Path) -> Path:
+    return video_dir.parent / RETIRED_DIRNAME
+
+
+def retire_old(video_dir: Path, keep: int, dry_run: bool, protect: str | None = None) -> list[str]:
+    """Move the oldest *.mp4 (any name) to video-retired/ until count <= keep.
+
+    Never deletes. `protect` (the clip just installed) is never retired.
+    """
+    clips = sorted((p for p in video_dir.glob("*.mp4") if p.is_file() and p.name != protect),
+                   key=lambda p: (p.stat().st_mtime, p.name))
+    total = len(clips) + (1 if protect and (video_dir / protect).is_file() else 0)
+    excess = total - keep if keep > 0 else 0
+    victims = clips[:excess] if excess > 0 else []
+    if victims and not dry_run:
+        dest = retired_dir(video_dir)
+        dest.mkdir(parents=True, exist_ok=True)
+        for p in victims:
+            target = dest / p.name
+            if target.exists():
+                target = dest / f"{p.stem}.{int(time.time())}{p.suffix}"
+            p.rename(target)
     return [p.name for p in victims]
 
 
@@ -202,15 +220,17 @@ def _generate_one(
         have,
     )
     if dry_run:
-        log.info("%s: would retire excess rot_* after install (keep≤%d)", ch, keep)
+        # simulate: one new clip + current set, oldest moved to video-retired/
+        would = retire_old(video_dir, max(keep - 1, 0), True)
+        log.info("%s: would move to %s/ after install (keep=%d): %s", ch, RETIRED_DIRNAME, keep, would)
         return
     remote, sha = generate_clip(cfg, ch, prompts[idx], seed, stem, ccfg)
     final = fetch_clip(cfg, remote, sha, video_dir, f"{stem}.mp4")
     log.info("%s: installed %s (%d bytes, sha256=%s)", ch, final.name, final.stat().st_size, sha[:12])
-    # Never delete week_* / manual; only prune rot_* down to keep.
-    retired = retire_old(video_dir, keep, False)
+    # Replace-when-full: move oldest clips (any name) to video-retired/; never delete.
+    retired = retire_old(video_dir, keep, False, protect=final.name)
     if retired:
-        log.info("%s: retired %s", ch, retired)
+        log.info("%s: moved to %s/: %s", ch, RETIRED_DIRNAME, retired)
     state.update(last_success_ts=time.time(), next_prompt=idx + 1, last_clip=final.name)
     save_json(state_path, state)
 
@@ -233,25 +253,12 @@ def run_channel(
     nrot = _rot_count(video_dir)
     need_fill = fill_to_max and have < keep
 
-    # week_* / manual count toward playlist cap (streamer plays every *.mp4).
-    if have >= keep and not need_fill:
-        if not force:
-            log.info(
-                "%s: playlist full (mp4=%d/%d rot=%d); skip auto-generate",
-                ch,
-                have,
-                keep,
-                nrot,
-            )
-            return
-        if nrot == 0:
-            log.info(
-                "%s: playlist full with non-rot clips only (mp4=%d); "
-                "skip --force (use deploy_video --replace-set to rotate week set)",
-                ch,
-                have,
-            )
-            return
+    # Over the cap (e.g. max lowered): trim to keep without generating.
+    if have > keep:
+        moved = retire_old(video_dir, keep, dry_run)
+        log.info("%s: over cap (mp4=%d/%d); %s %s/: %s", ch, have, keep,
+                 "would move to" if dry_run else "moved to", RETIRED_DIRNAME, moved)
+        have = _mp4_count(video_dir) if not dry_run else keep
 
     if not (due or force or need_fill):
         log.info(
@@ -272,7 +279,8 @@ def run_channel(
         log.info("%s: fill done (mp4=%d/%d)", ch, _mp4_count(video_dir), keep)
         return
 
-    # Normal cadence / --force (with rot_* present): one new rot_* clip.
+    # Normal cadence / --force: one new rot_* clip; when full, the oldest clip
+    # (any name) is moved to video-retired/ (replace-when-full).
     _generate_one(cfg, ch, ccfg, state, state_path, video_dir, keep, dry_run)
 
 

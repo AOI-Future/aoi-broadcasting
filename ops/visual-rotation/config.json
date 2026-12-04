@@ -1,5 +1,5 @@
 {
-  "_comment": "Ch1 = 80s anime city-pop, 15s x 8 (~2 min), cel-shaded only (no live-action mix). Ch2 = calm liquid abstract, 90s. Motion is one slow elliptical period (no zigzag). post_vf is ffmpeg after zoompan.",
+  "_comment": "Ch1 = 80s anime city-pop, 15s x 6 (~1.5 min), cel-shaded only (no live-action mix). Ch2 = calm liquid abstract, 90s. Motion is one slow elliptical period (no zigzag). post_vf is ffmpeg after zoompan.",
   "mac_host": "macbook",
   "remote_workdir": "project/aoi-visual-rotation/work",
   "remote_path": "/opt/homebrew/bin:/Users/shugo/.local/bin:/usr/bin:/bin",
@@ -27,7 +27,7 @@
     "ch1": {
       "enabled": true,
       "clip_seconds": 15,
-      "max_rotation_clips": 8,
+      "max_rotation_clips": 6,
       "video_dir": "/opt/suno-mcp/music_data/ch1/video",
       "style_suffix": "1980s Japanese anime cel animation still, glossy cel shading, peach and teal palette, original fictional Japanese woman, voluminous 1980s permed hair, winter night city pop, gentle VHS softness, mild CRT hint, NOT photorealistic, NOT live action, NOT 3D CGI, no summer beach, no swimming pool, no palm trees, no sundress, no celebrity likeness, no text, no letters, no karaoke lyrics overlay, no captions, no watermark, no logo, no readable brand signs",
       "motion": {
