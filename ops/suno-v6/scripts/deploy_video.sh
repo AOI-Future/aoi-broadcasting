@@ -136,16 +136,15 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-# Clear set if requested (via docker when host FS is RO)
-if [[ "$MODE" == "replace-set" ]]; then
-  echo "clearing $VIDEO_DIR"
-  docker run --rm --user 0 -v "$VIDEO_DIR:/data" alpine:3.20 \
-    sh -c 'rm -f /data/*.mp4 /data/*.mov /data/*.mkv /data/*.avi /data/*.webm /data/*.MP4 /data/*.MOV 2>/dev/null || true'
-fi
-
-idx=0
+# Validate every input before touching the live set.
 for src in "${INPUTS[@]}"; do
   [[ -f "$src" ]] || { echo "missing: $src" >&2; exit 1; }
+done
+
+# Encode everything into staging first; live clips stay untouched on failure.
+OUT_NAMES=()
+idx=0
+for src in "${INPUTS[@]}"; do
   idx=$((idx + 1))
   out_name="$(out_name_for "$idx" "$(basename "$src")")"
   tmp="$WORK/out_${idx}.mp4"
@@ -155,6 +154,20 @@ for src in "${INPUTS[@]}"; do
     echo "encode produced empty file for $src" >&2
     exit 1
   fi
+  OUT_NAMES+=("$out_name")
+done
+
+# Clear set if requested (via docker when host FS is RO) — only after all encodes succeeded
+if [[ "$MODE" == "replace-set" ]]; then
+  echo "clearing $VIDEO_DIR"
+  docker run --rm --user 0 -v "$VIDEO_DIR:/data" alpine:3.20 \
+    sh -c 'rm -f /data/*.mp4 /data/*.mov /data/*.mkv /data/*.avi /data/*.webm /data/*.MP4 /data/*.MOV 2>/dev/null || true'
+fi
+
+idx=0
+for out_name in "${OUT_NAMES[@]}"; do
+  idx=$((idx + 1))
+  tmp="$WORK/out_${idx}.mp4"
   if cp -f "$tmp" "$VIDEO_DIR/$out_name" 2>/dev/null; then
     chmod 644 "$VIDEO_DIR/$out_name" 2>/dev/null || true
   else

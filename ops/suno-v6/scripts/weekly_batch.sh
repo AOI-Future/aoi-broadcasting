@@ -23,7 +23,16 @@ done
 DRAFT="$ROOT/ops/rotation/drafts/${CHANNEL}-${WEEK}"
 mkdir -p "$DRAFT"
 
-python3 "$ROOT/.cursor/skills/suno-prompt-composer/scripts/compose_prompt.py" \
+# compose_prompt.py lives in the (untracked) suno-prompt-composer skill.
+# Override with SUNO_COMPOSE_PROMPT=/path/to/compose_prompt.py.
+COMPOSER="${SUNO_COMPOSE_PROMPT:-$ROOT/.cursor/skills/suno-prompt-composer/scripts/compose_prompt.py}"
+if [[ ! -f "$COMPOSER" ]]; then
+  echo "compose_prompt.py not found: $COMPOSER" >&2
+  echo "install the suno-prompt-composer skill or set SUNO_COMPOSE_PROMPT" >&2
+  exit 1
+fi
+
+python3 "$COMPOSER" \
   --channel "$CHANNEL" \
   --batch 10 \
   --week "$WEEK" \

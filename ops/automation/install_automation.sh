@@ -43,6 +43,10 @@ copy_file() {
     log "DRY would copy $(basename "$src") -> $dst"
     return 0
   fi
+  if [[ -e "$dst" && "$src" -ef "$dst" ]]; then
+    log "SKIP same file (src == live): $dst"
+    return 0
+  fi
   mkdir -p "$(dirname "$dst")"
   cp -a "$src" "$dst"
   log "copied $(basename "$src") -> $dst"

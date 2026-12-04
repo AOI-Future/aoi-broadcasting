@@ -103,6 +103,8 @@ def deploy_file(src: Path, music_dir: Path, dry_run: bool) -> str:
     else:
         try:
             shutil.copy2(src, dest)
+            # copy2 keeps the source mode (often 0600); streamer runs as another UID.
+            dest.chmod(0o644)
         except OSError:
             _docker_copy(src, dest)
         print(f"deployed {dest.name}")
