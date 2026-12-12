@@ -5,6 +5,7 @@
   "remote_workdir": "project/aoi-visual-rotation/work",
   "remote_path": "/opt/homebrew/bin:/Users/shugo/.local/bin:/usr/bin:/bin",
   "interval_days": 7,
+  "interval_grace_hours": 1,
   "max_rotation_clips": 6,
   "clip_seconds": 90,
   "fps": 12,

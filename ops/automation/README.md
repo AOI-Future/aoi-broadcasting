@@ -11,7 +11,7 @@
 | 仕組み | 役割 | タイマー |
 |--------|------|----------|
 | `ops/suno-feed/` | バックアップ無人ドリップ（**2026-12 は `enabled: false`**。正本は週次このスレッド） | `aoi-suno-feed.timer` 毎日 04:30（無効中は no-op） |
-| `ops/visual-rotation/` | Mac mflux → `rot_*.mp4`。`--fill-to-max` で枠不足を補充 | `aoi-visual-rotation.timer` 毎日 05:30（実間隔は `interval_days`） |
+| `ops/visual-rotation/` | Mac mflux → `rot_*.mp4`。`--fill-to-max` で枠不足を補充 | `aoi-visual-rotation.timer` 毎日 05:30（`interval_days` から既定1時間の余裕。見送りと失敗だけ Discord、成功は週次ログ1行） |
 | `ops/automation/weekly_pipeline.sh` | 週次: 両 ch prune60 + visual fill-to-max + 件数ログ | `aoi-weekly-pipeline.timer` 月曜 03:15 |
 
 週次 **+10 本バッチ**（Prompt Composer → MCP → `deploy_tracks`）は引き続き `ops/suno-v6/scripts/weekly_batch.sh` + Claude Code（Sonnet 5.5）。無人ドリップとは役割が違う。

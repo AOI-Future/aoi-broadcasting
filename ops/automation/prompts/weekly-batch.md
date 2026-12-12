@@ -12,4 +12,4 @@ ops/rotation/PLAN-2026-12.md を読み、「毎週月曜（このスレッド）
 - 1 ch あたり上限 7。合格が 7 未満でも無理に埋めない
 - Visuals / video-* は呼ばない
 - 追いつきや遅れの回収はしない。ダウンロード予備 4 を使った充填もしない
-- 最後に、各 ch の採用数・不合格数・ダウンロード残を 1 ブロックで出力する
+- 最後に、各 ch の採用数・不合格数・ダウンロード残を 1 ブロックで出力する。同じブロックに `/var/tmp/aoi-broadcasting/visual-weekly-report.txt` の1行をそのまま足す（live の visual-rotation が成功時と週次 pipeline で書く共有ファイル。orca-control の checkout 内の state は見ない）。ファイルが無ければ「映像入れ替えの記録なし」。映像の生成・差し替えはしない
