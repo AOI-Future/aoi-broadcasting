@@ -43,6 +43,11 @@ DEFAULT_GRACE_HOURS = 1.0
 # 1日より狭く、週次 pipeline（月曜 03:15 の --fill-to-max）では alert しない。
 SKIP_NOTIFY_WITHIN_HOURS = 6.0
 REPORT_NAME = "last_success_report.json"
+# orca-control cannot read /home/shugo (mode 750) and shugo cannot write
+# /var/lib/orca-control (mode 700). The weekly batch reads this shared file.
+SHARED_REPORT_PATH = Path(
+    os.environ.get("AOI_VISUAL_WEEKLY_REPORT", "/var/tmp/aoi-broadcasting/visual-weekly-report.txt")
+)
 
 log = logging.getLogger("visual-rotation")
 
@@ -115,6 +120,7 @@ def record_rotation(ch: str, clip: str, at_iso: str) -> None:
         data = {}
     data[ch] = {"at": at_iso, "clip": clip}
     save_json(path, data)
+    publish_weekly_line(format_weekly_visual_line(load_weekly_report()))
 
 
 def load_weekly_report() -> dict:
@@ -152,6 +158,30 @@ def format_weekly_visual_line(report: dict) -> str:
         else:
             parts.append(f"{ch} none")
     return "visual " + "; ".join(parts)
+
+
+def publish_weekly_line(line: str) -> bool:
+    """Write the one weekly line where the orca-control batch can read it."""
+    path = SHARED_REPORT_PATH
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        log.error("visual weekly report publish failed: %s", type(e).__name__)
+        return False
+    try:
+        path.parent.chmod(0o755)
+    except OSError:
+        pass
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(line + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        os.chmod(path, 0o644)
+    except OSError as e:
+        log.error("visual weekly report publish failed: %s", type(e).__name__)
+        return False
+    return True
 
 
 def load_discord_webhook() -> str:

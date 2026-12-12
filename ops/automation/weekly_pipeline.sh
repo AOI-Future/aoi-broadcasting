@@ -132,7 +132,7 @@ done
 # are Discord posts from rotate_visuals.py, not a routine status.
 VISUAL_DIR="$OPS/visual-rotation"
 if [[ -f "$VISUAL_DIR/rotate_visuals.py" ]]; then
-  line="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import rotate_visuals as rv; print(rv.format_weekly_visual_line(rv.load_weekly_report()))' "$VISUAL_DIR")"
+  line="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import rotate_visuals as rv; line = rv.format_weekly_visual_line(rv.load_weekly_report()); rv.publish_weekly_line(line); print(line)' "$VISUAL_DIR")"
   log "$line"
 else
   log "visual (rotate_visuals.py missing)"

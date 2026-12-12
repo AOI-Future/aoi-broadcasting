@@ -164,11 +164,22 @@ class ChannelTests(unittest.TestCase):
     def test_weekly_line_is_one_success_line(self):
         with tempfile.TemporaryDirectory() as td:
             state_dir = Path(td)
-            with mock.patch.object(rv, "STATE_DIR", state_dir):
+            shared = state_dir / "out" / "visual-weekly-report.txt"
+            with (
+                mock.patch.object(rv, "STATE_DIR", state_dir),
+                mock.patch.object(rv, "SHARED_REPORT_PATH", shared),
+            ):
                 rv.record_rotation("ch1", "rot_ch1_x.mp4", "2026-12-12T00:00:00+00:00")
                 line = rv.format_weekly_visual_line(rv.load_json(rv.report_path(), {}))
+            self.assertEqual(shared.read_text(encoding="utf-8"), line + "\n")
+            self.assertEqual(shared.stat().st_mode & 0o777, 0o644)
         self.assertEqual(line, "visual ch1 2026-12-12T00:00:00+00:00 rot_ch1_x.mp4; ch2 none")
         self.assertEqual(line.count("\n"), 0)
+
+    def test_weekly_batch_prompt_reads_shared_file(self):
+        text = (ROOT / "ops/automation/prompts/weekly-batch.md").read_text()
+        self.assertIn("/var/tmp/aoi-broadcasting/visual-weekly-report.txt", text)
+        self.assertNotIn("ops/visual-rotation/state/", text)
 
     def test_weekly_line_falls_back_to_channel_state(self):
         with tempfile.TemporaryDirectory() as td:
