@@ -8,6 +8,8 @@ copies via Docker as uid 1000 and prunes to the catalog cap.
 usage:
   python3 ingest_clip.py --channel ch1 --src /path/to.wav --title "タイトル" --clip-id abcd1234
   python3 ingest_clip.py --channel ch2 --url "$DOWNLOAD_URL" --title "Dawn" --clip-id 920c5e8e
+  python3 ingest_clip.py --channel ch1 --src /path/to.wav --title "Song" --clip-id ace00001 --prefix ace_
+--prefix (default suno_) names the source: {prefix}{YYYYMMDD}_{title}_{clip8}{ext}.
 Never print the download URL.
 """
 from __future__ import annotations
@@ -29,12 +31,20 @@ DEPLOY = REPO / "ops" / "suno-v6" / "scripts" / "deploy_tracks.py"
 STAGING = REPO / "ops" / "rotation" / "drafts" / "thread-ingest"
 RUNLOG = BASE / "state" / "thread-runs.jsonl"
 DEFAULT_LIMIT = 60
+DEFAULT_PREFIX = "suno_"
+PREFIX_RE = re.compile(r"[a-z0-9]+_")
 
 
 def safe_name(title: str) -> str:
     s = re.sub(r"[^\w\-ー一-龯ぁ-んァ-ヶ ]+", "", title, flags=re.UNICODE).strip()
     s = re.sub(r"\s+", "_", s)
     return (s or "untitled")[:60]
+
+
+def check_prefix(prefix: str) -> str:
+    if not PREFIX_RE.fullmatch(prefix or ""):
+        raise SystemExit(f"invalid --prefix {prefix!r}: use lowercase letters/digits ending with '_' (e.g. ace_)")
+    return prefix
 
 
 def fetch_url(url: str, dest: Path) -> None:
@@ -73,6 +83,11 @@ def main() -> int:
     ap.add_argument("--url", help="https download URL from audio-download (never logged)")
     ap.add_argument("--title", default="untitled")
     ap.add_argument("--clip-id", default="noid")
+    ap.add_argument(
+        "--prefix",
+        default=DEFAULT_PREFIX,
+        help="filename prefix naming the source, lowercase letters/digits ending with '_' (default: suno_)",
+    )
     ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     ap.add_argument("--week", default=dt.datetime.now().strftime("%G-W%V"))
     ap.add_argument("--dry-run", action="store_true")
@@ -81,12 +96,14 @@ def main() -> int:
     if bool(args.src) == bool(args.url):
         raise SystemExit("specify exactly one of --src or --url")
 
+    prefix = check_prefix(args.prefix)
+    source = prefix[:-1]
     now = dt.datetime.now()
     clip = re.sub(r"[^0-9a-zA-Z]", "", args.clip_id)[:8] or "noid"
     ext = (args.src.suffix.lower() if args.src else ".wav") or ".wav"
     if ext not in {".wav", ".flac", ".mp3"}:
         raise SystemExit(f"unsupported audio extension: {ext}")
-    name = f"suno_{now:%Y%m%d}_{safe_name(args.title)}_{clip}{ext}"
+    name = f"{prefix}{now:%Y%m%d}_{safe_name(args.title)}_{clip}{ext}"
     stage_dir = STAGING / args.channel
     stage_dir.mkdir(parents=True, exist_ok=True)
     staged = stage_dir / name
@@ -113,6 +130,7 @@ def main() -> int:
                     "status": "dry-run",
                     "channel": args.channel,
                     "file": name,
+                    "source": source,
                     "week": args.week,
                 },
                 ensure_ascii=False,
@@ -144,6 +162,7 @@ def main() -> int:
                 "file": name,
                 "clip_id": clip,
                 "title": args.title,
+                "source": source,
                 "status": "deploy-failed",
                 "rc": proc.returncode,
             }
@@ -162,6 +181,7 @@ def main() -> int:
         "file": name,
         "clip_id": clip,
         "title": args.title,
+        "source": source,
         "week": args.week,
         "status": "ok",
         "deploy_out": proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else "",
