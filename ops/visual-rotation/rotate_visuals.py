@@ -7,6 +7,10 @@ is over max_rotation_clips, moves the oldest *.mp4 (any name, rot_* / week_* /
 manual) to music_data/chN/video-retired/. Clips are never deleted. Weekly cadence
 replaces one clip per channel when full (replace-when-full). The broadcaster picks
 up the change at its next cycle; no container restart is needed.
+
+interval_days is relaxed by interval_grace_hours (default 1) so the daily timer's
+drift does not skip a cycle. Failures, and skips still inside the slip window,
+go to the ops Discord webhook. A success is one line in the weekly report.
 """
 from __future__ import annotations
 
@@ -14,11 +18,13 @@ import argparse
 import hashlib
 import json
 import logging
+import os
 import random
 import shlex
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,6 +36,13 @@ ROT_PREFIX = "rot_"
 BACKENDS = ("macbook", "comfy_cloud")
 RETIRED_DIRNAME = "video-retired"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
+# タイマーの揺らぎ（RandomizedDelaySec=20min）で1周期飛ばないよう、既定1時間早めて実行する。
+# 例: interval_days=7 なら経過が 6日23時間以上で due。
+DEFAULT_GRACE_HOURS = 1.0
+# 余裕を超えてまだ早い見送りのうち、次の朝まで待つと周期がずれる範囲だけ通知する。
+# 1日より狭く、週次 pipeline（月曜 03:15 の --fill-to-max）では alert しない。
+SKIP_NOTIFY_WITHIN_HOURS = 6.0
+REPORT_NAME = "last_success_report.json"
 
 log = logging.getLogger("visual-rotation")
 
@@ -46,6 +59,150 @@ def save_json(path: Path, data) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
     tmp.replace(path)
+
+
+def grace_hours_of(cfg: dict) -> float:
+    return float(cfg.get("interval_grace_hours", DEFAULT_GRACE_HOURS))
+
+
+def seconds_until_strict(last_ts: float, interval_days: float, now: float) -> float | None:
+    """Seconds until the strict interval. Negative means already overdue."""
+    if not last_ts:
+        return None
+    return float(interval_days) * 86400 - (now - float(last_ts))
+
+
+def rotation_due(
+    last_ts: float,
+    interval_days: float,
+    now: float,
+    grace_hours: float = DEFAULT_GRACE_HOURS,
+) -> bool:
+    """True when elapsed time has reached interval_days minus grace_hours.
+
+    last_ts of 0 / missing means there has never been a success, so it is due.
+    """
+    if not last_ts:
+        return True
+    remain = seconds_until_strict(last_ts, interval_days, now)
+    return remain is not None and remain <= float(grace_hours) * 3600
+
+
+def skip_should_notify(
+    last_ts: float,
+    interval_days: float,
+    now: float,
+    grace_hours: float = DEFAULT_GRACE_HOURS,
+    within_hours: float = SKIP_NOTIFY_WITHIN_HOURS,
+) -> bool:
+    """A not-due result close enough that waiting until the next morning slips the cycle."""
+    if rotation_due(last_ts, interval_days, now, grace_hours):
+        return False
+    remain = seconds_until_strict(last_ts, interval_days, now)
+    if remain is None:
+        return False
+    return remain <= float(within_hours) * 3600
+
+
+def report_path() -> Path:
+    return STATE_DIR / REPORT_NAME
+
+
+def record_rotation(ch: str, clip: str, at_iso: str) -> None:
+    path = report_path()
+    data = load_json(path, {})
+    if not isinstance(data, dict):
+        data = {}
+    data[ch] = {"at": at_iso, "clip": clip}
+    save_json(path, data)
+
+
+def load_weekly_report() -> dict:
+    """Success lines for the weekly report.
+
+    Prefers last_success_report.json and fills a missing channel from that
+    channel's state file, so the line exists before the next rotation.
+    """
+    report = load_json(report_path(), {})
+    if not isinstance(report, dict):
+        report = {}
+    for ch in ("ch1", "ch2"):
+        row = report.get(ch) or {}
+        if isinstance(row, dict) and row.get("clip"):
+            continue
+        state = load_json(STATE_DIR / f"{ch}.json", {})
+        if isinstance(state, dict) and state.get("last_clip"):
+            at = state.get("last_success_ts")
+            at_iso = datetime.fromtimestamp(float(at), timezone.utc).isoformat() if at else "?"
+            report[ch] = {"at": at_iso, "clip": state["last_clip"]}
+    return report
+
+
+def format_weekly_visual_line(report: dict) -> str:
+    """One line for the weekly status report. Success only; no alert text."""
+    parts = []
+    report = report if isinstance(report, dict) else {}
+    for ch in ("ch1", "ch2"):
+        row = report.get(ch) or {}
+        if not isinstance(row, dict):
+            row = {}
+        clip = row.get("clip")
+        if clip:
+            parts.append(f"{ch} {row.get('at', '?')} {clip}")
+        else:
+            parts.append(f"{ch} none")
+    return "visual " + "; ".join(parts)
+
+
+def load_discord_webhook() -> str:
+    """Same source as ops/watchdog.sh. The URL is never logged."""
+    url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    if url:
+        return url
+    env_path = Path.home() / "clawd" / ".env"
+    try:
+        text = env_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        if line.startswith("DISCORD_WEBHOOK_URL="):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def failure_message(ch: str, exc: BaseException) -> str:
+    detail = f"{type(exc).__name__}: {exc}"
+    if len(detail) > 300:
+        detail = detail[:300] + "…"
+    return f"🚨 **NICTIA Radio visual {ch}**: 入れ替えに失敗しました: {detail}"
+
+
+def notify_discord(message: str, *, deliver: bool = True, urlopen=None) -> bool:
+    """Post a failure or skip. Healthy successes do not call this.
+
+    Returns True only when a webhook accepted the message. Never raises.
+    """
+    log.warning("%s", message)
+    if not deliver:
+        return False
+    url = load_discord_webhook()
+    if not url:
+        log.error("visual notify: DISCORD_WEBHOOK_URL is unset; message stayed in the log only")
+        return False
+    opener = urlopen or urllib.request.urlopen
+    payload = json.dumps({"content": message[:1900]}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json", "User-Agent": "aoi-visual-rotation/1.0"},
+    )
+    try:
+        with opener(req, timeout=10) as resp:
+            resp.read()
+        return True
+    except Exception as e:  # webhook outage must not hide the rotation result
+        log.error("visual notify failed: %s", type(e).__name__)
+        return False
 
 
 def ssh(host: str, cmd: str, timeout: int) -> str:
@@ -270,8 +427,10 @@ def _generate_one(
     retired = retire_old(video_dir, keep, False, protect=final.name)
     if retired:
         log.info("%s: moved to %s/: %s", ch, RETIRED_DIRNAME, retired)
+    at = datetime.now(timezone.utc).isoformat()
     state.update(last_success_ts=time.time(), next_prompt=idx + 1, last_clip=final.name)
     save_json(state_path, state)
+    record_rotation(ch, final.name, at)
 
 
 def run_channel(
@@ -281,11 +440,14 @@ def run_channel(
     force: bool,
     dry_run: bool,
     fill_to_max: bool = False,
+    alert_skips: bool = False,
 ) -> None:
     state_path = STATE_DIR / f"{ch}.json"
     state = load_json(state_path, {})
     last = state.get("last_success_ts", 0)
-    due = time.time() - last >= float(cfg["interval_days"]) * 86400
+    now = time.time()
+    grace = grace_hours_of(cfg)
+    due = rotation_due(last, float(cfg["interval_days"]), now, grace)
     video_dir = Path(ccfg["video_dir"])
     keep = channel_max_clips(cfg, ccfg)
     have = _mp4_count(video_dir)
@@ -301,13 +463,22 @@ def run_channel(
 
     if not (due or force or need_fill):
         log.info(
-            "%s: not due (last=%s, mp4=%d rot=%d/%d)",
+            "%s: not due (last=%s, mp4=%d rot=%d/%d, grace_h=%s)",
             ch,
             datetime.fromtimestamp(last, timezone.utc).isoformat() if last else "never",
             have,
             nrot,
             keep,
+            grace,
         )
+        if alert_skips and skip_should_notify(last, float(cfg["interval_days"]), now, grace):
+            remain = seconds_until_strict(last, float(cfg["interval_days"]), now) or 0
+            notify_discord(
+                f"⚠️ **NICTIA Radio visual {ch}**: 入れ替えを見送りました"
+                f"（厳密な周期まであと {remain / 3600:.1f}h、許容余裕 {grace:.0f}h）。"
+                "次の朝までこの周期は入りません。",
+                deliver=not dry_run,
+            )
         return
 
     if fill_to_max or need_fill:
@@ -367,15 +538,20 @@ def main() -> int:
     if args.check_backend:
         return check_backend(cfg)
     rc = 0
+    # 週次の --fill-to-max は毎朝の見送りではない。--force は期限を無視して実行する。
+    alert_skips = not args.fill_to_max and not args.force
     for ch, ccfg in cfg["channels"].items():
         if args.channel and ch not in args.channel:
             continue
         if not ccfg.get("enabled", True) or not ccfg.get("prompts"):
             continue
         try:
-            run_channel(cfg, ch, ccfg, args.force, args.dry_run, args.fill_to_max)
+            run_channel(
+                cfg, ch, ccfg, args.force, args.dry_run, args.fill_to_max, alert_skips=alert_skips
+            )
         except Exception as e:  # keep other channels going; Mac may be asleep/offline
             log.error("%s: failed: %s", ch, e)
+            notify_discord(failure_message(ch, e), deliver=not args.dry_run)
             rc = 1
     return rc
 

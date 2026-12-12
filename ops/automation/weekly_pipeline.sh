@@ -128,4 +128,14 @@ for ch in ch1 ch2; do
   log "status $ch tracks=$nac mp4=$nmp4 (rot=$nrot) cap=4"
 done
 
+# Success of visual rotation is one line here. Failures and near-miss skips
+# are Discord posts from rotate_visuals.py, not a routine status.
+VISUAL_DIR="$OPS/visual-rotation"
+if [[ -f "$VISUAL_DIR/rotate_visuals.py" ]]; then
+  line="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import rotate_visuals as rv; print(rv.format_weekly_visual_line(rv.load_weekly_report()))' "$VISUAL_DIR")"
+  log "$line"
+else
+  log "visual (rotate_visuals.py missing)"
+fi
+
 log "weekly_pipeline done log=$LOG"
