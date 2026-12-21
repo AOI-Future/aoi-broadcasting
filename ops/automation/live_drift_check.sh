@@ -72,7 +72,8 @@ log "dirty ($count entries, sig=$sig)"
 printf '%s\n' "$porcelain"
 
 if [[ "$sig" != "$prev_sig" ]] || (( now - ${prev_ts:-0} >= REMIND_SEC )); then
-  sample="$(printf '%s\n' "$porcelain" | head -n 10)"
+  # sed reads all input (head would close the pipe early -> SIGPIPE under pipefail)
+  sample="$(printf '%s\n' "$porcelain" | sed -n '1,10p')"
   notify "⚠️ **aoi-broadcasting**: 配信用フォルダ（${LIVE_ROOT}）に git 外の変更が ${count} 件あります。緊急の直接修正なら、その日のうちに PR にしてください。
 \`\`\`
 ${sample}

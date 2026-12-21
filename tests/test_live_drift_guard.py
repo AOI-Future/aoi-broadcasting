@@ -61,6 +61,14 @@ class LiveDriftCheckTests(unittest.TestCase):
         self.assertIn("DRY notify", res.stdout)
         self.assertIn("extra.py", res.stdout)
 
+    def test_large_dirty_set_still_notifies(self):
+        for i in range(1500):
+            (self.repo / f"untracked_file_with_a_long_name_{i:05d}.txt").write_text("x")
+        res = self._run("--dry-run")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("dirty (1500 entries", res.stdout)
+        self.assertIn("DRY notify", res.stdout)
+
     def test_same_dirty_set_notifies_once(self):
         (self.repo / "extra.py").write_text("x")
         first = self._run()  # no webhook configured: logs only, records state
