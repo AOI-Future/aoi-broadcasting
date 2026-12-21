@@ -23,12 +23,12 @@ ffmpeg -i <正本のループ映像> -vf scale=1280:720,fps=24 \
   -pix_fmt yuv420p -an -movflags +faststart video.mp4
 ```
 
-ホストの `${LOOP_MEDIA_DIR_CH3:-/opt/aoi-loop/ch3}` に `video.mp4` と `audio.wav` を置く（コンテナからは読み取り専用）。
+ホストの `${LOOP_MEDIA_DIR_CH3:-./loop-media/ch3}`（compose のファイルと同じ場所からの相対。root は要らない）に `video.mp4` と `audio.wav` を置く（コンテナからは読み取り専用）。`loop-media/` は git に入れない。
 
 ## 起動と停止（必ず `-p` と `-f` を付ける）
 
 ```bash
-cp loop/.env.loop.example .env.loop.ch3   # STREAM_KEY はオーナーが YouTube Studio で作ったものを入れる
+cp loop/.env.loop.example .env.loop.ch3 && chmod 600 .env.loop.ch3   # STREAM_KEY は空のまま（下の「キーの入れ方」で入れる）
 docker compose -p aoi-loop-ch3 -f docker-compose.loop.yml up -d --build
 docker compose -p aoi-loop-ch3 -f docker-compose.loop.yml logs -f
 docker compose -p aoi-loop-ch3 -f docker-compose.loop.yml down   # CH3 だけが止まる
@@ -36,6 +36,19 @@ docker compose -p aoi-loop-ch3 -f docker-compose.loop.yml down   # CH3 だけが
 
 YouTube の枠とストリームキーは、オーナーが YouTube Studio で手で作る（最初は「非公開」、自動終了はオフ）。
 `ops/yt_go_live.py` は CH3 には使わない（下の「別の PR の案」を参照）。
+
+## キーの入れ方（オーナーが Mac で）
+
+VPS では CH3 を CH1・CH2 とは別のクローン `~/services/aoi-loop-ch3` に置く。キーはそこの `.env.loop.ch3` の `STREAM_KEY=` 行にだけ入れる。
+
+```bash
+bash ~/project/aoi-broadcasting/ops/ch3_set_key.sh
+```
+
+- キーは画面に出さずに尋ねる（`read -s`）。ssh では標準入力で渡すので、コマンド行・履歴・ログには残らない
+- 書き換えるのは `STREAM_KEY=` の1行だけで、ファイルの権限は 600。成功したら「入りました」とだけ出る
+- キーが空のとき、使えない文字が入っているとき、VPS にファイルが無いときは、何も書かずに止まる
+- 配信は始めない（始めるのは上の `up -d`）
 
 ## 途切れたときの動き
 

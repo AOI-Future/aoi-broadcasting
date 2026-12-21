@@ -10,3 +10,4 @@ __pycache__/
 ops/.last-log-ts*
 ops/.watchdog-*
 ops/watchdog-*.log
+loop-media/

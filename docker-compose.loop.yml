@@ -14,7 +14,7 @@ services:
       - .env.loop.ch3
     volumes:
       # Host dir holding video.mp4 (silent loop) and audio.wav (61-min master).
-      - ${LOOP_MEDIA_DIR_CH3:-/opt/aoi-loop/ch3}:/data/loop:ro
+      - ${LOOP_MEDIA_DIR_CH3:-./loop-media/ch3}:/data/loop:ro
     user: "10001:10001"
     read_only: true
     security_opt:
