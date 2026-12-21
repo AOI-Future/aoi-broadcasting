@@ -1,6 +1,6 @@
 {
   "_comment": "Ch1 = 80s anime city-pop, 15s x 6 (~1.5 min), cel-shaded only (no live-action mix). Ch2 = calm liquid abstract, 90s. Motion is one slow elliptical period (no zigzag). post_vf is ffmpeg after zoompan.",
-  "backend": "macbook",
+  "backend": "comfy_cloud",
   "mac_host": "macbook",
   "remote_workdir": "project/aoi-visual-rotation/work",
   "remote_path": "/opt/homebrew/bin:/Users/shugo/.local/bin:/usr/bin:/bin",

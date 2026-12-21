@@ -215,8 +215,11 @@ class EncodeTests(unittest.TestCase):
 
 
 class RotateVisualsTests(unittest.TestCase):
-    def test_default_backend_is_macbook(self):
-        self.assertEqual(rv.backend_of(CONFIG), "macbook")
+    def test_shipped_backend_is_comfy_cloud(self):
+        # Production runs on Comfy Cloud; config.json is the live default.
+        self.assertEqual(rv.backend_of(CONFIG), "comfy_cloud")
+
+    def test_missing_backend_falls_back_to_macbook(self):
         self.assertEqual(rv.backend_of({}), "macbook")
         with self.assertRaises(ValueError):
             rv.backend_of({"backend": "nope"})
@@ -232,9 +235,10 @@ class RotateVisualsTests(unittest.TestCase):
 
     def test_dispatch(self):
         ccfg = CONFIG["channels"]["ch1"]
+        mac = {**CONFIG, "backend": "macbook"}
         with mock.patch.object(rv, "generate_clip", return_value=("r", "s")) as g, \
                 mock.patch.object(rv, "fetch_clip", return_value=Path("/v/x.mp4")):
-            self.assertEqual(rv.produce_clip(CONFIG, "ch1", "p", 1, "x", ccfg, Path("/v")),
+            self.assertEqual(rv.produce_clip(mac, "ch1", "p", 1, "x", ccfg, Path("/v")),
                              (Path("/v/x.mp4"), "s"))
             g.assert_called_once()
         cfg = {**CONFIG, "backend": "comfy_cloud"}

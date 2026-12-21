@@ -84,6 +84,9 @@ VIDEO_FPS = os.environ.get("VIDEO_FPS", "24").strip() or "24"
 VIDEO_BITRATE = os.environ.get("VIDEO_BITRATE", "1500k").strip() or "1500k"
 VIDEO_REPEAT_COUNT = _env_int("VIDEO_REPEAT_COUNT", 500, minimum=1)
 VIDEO_SHUFFLE = os.environ.get("VIDEO_SHUFFLE", "true").lower() in ("true", "1", "yes")
+# Soft edge fades between concat clips (BGM-friendly; avoids hard cuts).
+# Seconds of fade-in at start and fade-out at end of each clip. 0 disables.
+VIDEO_FADE_SEC = float(os.environ.get("VIDEO_FADE_SEC", "1.5") or "1.5")
 
 _CONTROL_CHAR_PATTERN = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -227,7 +230,10 @@ def source_video_clips() -> list[Path]:
 
 def _video_signature(clip: Path) -> str:
     st = clip.stat()
-    payload = f"{clip.name}:{st.st_size}:{st.st_mtime_ns}:{VIDEO_FPS}:{VIDEO_BITRATE}".encode()
+    payload = (
+        f"{clip.name}:{st.st_size}:{st.st_mtime_ns}:{VIDEO_FPS}:{VIDEO_BITRATE}"
+        f":fade={VIDEO_FADE_SEC:.3f}"
+    ).encode()
     return hashlib.sha256(payload).hexdigest()[:12]
 
 
@@ -235,19 +241,63 @@ def _video_cache_path(clip: Path) -> Path:
     return VIDEO_CACHE_DIR / f"{clip.stem}.{_video_signature(clip)}.flv"
 
 
+def _probe_media_duration(path: Path) -> float | None:
+    """Return media duration in seconds, or None on failure."""
+    try:
+        res = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        return float(res.stdout.strip())
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return None
+
+
 def _encode_video_clip(clip: Path, out: Path) -> bool:
     VIDEO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(suffix=".flv", dir=str(VIDEO_CACHE_DIR))
     os.close(fd)
     tmp = Path(tmp_path)
+    vf = (
+        "scale=1280:720:force_original_aspect_ratio=decrease,"
+        "pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
+        "format=yuv420p"
+    )
+    # Soft in/out so concat playlist does not hard-cut (ambient BGM look).
+    fade = max(0.0, VIDEO_FADE_SEC)
+    if fade > 0.05:
+        dur = _probe_media_duration(clip)
+        if dur is not None and dur > fade * 2 + 0.5:
+            fade_use = min(fade, dur / 5.0)
+            fade_out_st = max(0.0, dur - fade_use)
+            vf = (
+                "scale=1280:720:force_original_aspect_ratio=decrease,"
+                "pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
+                f"fade=t=in:st=0:d={fade_use:.3f},"
+                f"fade=t=out:st={fade_out_st:.3f}:d={fade_use:.3f},"
+                "format=yuv420p"
+            )
+            log.info(
+                "Video fade %.2fs in/out for %s (dur=%.1fs)",
+                fade_use, clip.name, dur,
+            )
+        else:
+            log.warning(
+                "Skipping fade for %s (dur=%s); using hard edges",
+                clip.name, dur,
+            )
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(clip),
-        "-vf", (
-            "scale=1280:720:force_original_aspect_ratio=decrease,"
-            "pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
-            "format=yuv420p"
-        ),
+        "-vf", vf,
         "-c:v", "libx264",
         "-preset", "slow",
         "-b:v", VIDEO_BITRATE,

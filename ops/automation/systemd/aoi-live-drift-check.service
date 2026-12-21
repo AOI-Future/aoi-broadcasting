@@ -1,0 +1,9 @@
+[Unit]
+Description=Alert when ~/services/aoi-broadcasting has changes outside git
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/services/aoi-broadcasting/ops/automation/live_drift_check.sh
+TimeoutStartSec=120
+Nice=10

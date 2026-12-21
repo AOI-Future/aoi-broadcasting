@@ -1,7 +1,10 @@
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import main
 
@@ -177,6 +180,99 @@ class ChunkPlaylistTests(unittest.TestCase):
             playlist = main.build_playlist(tracks, d, repeat=3)
             lines = playlist.read_text().strip().splitlines()
             self.assertEqual(len(lines), 6)
+
+
+class VideoFadeTests(unittest.TestCase):
+    """VIDEO_FADE_SEC: soft in/out fades burned into each cached clip."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.clip = root / "clip.mp4"
+        self.clip.write_bytes(b"x")
+        self._old = (main.VIDEO_FADE_SEC, main.VIDEO_CACHE_DIR)
+        main.VIDEO_CACHE_DIR = root / "cache"
+
+    def tearDown(self):
+        main.VIDEO_FADE_SEC, main.VIDEO_CACHE_DIR = self._old
+        self._tmp.cleanup()
+
+    def _encode(self, fade, duration):
+        """Run _encode_video_clip with ffprobe/ffmpeg mocked; return the -vf."""
+        main.VIDEO_FADE_SEC = fade
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[0] == "ffprobe":
+                if duration is None:
+                    raise subprocess.CalledProcessError(1, cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{duration}\n", stderr="")
+            Path(cmd[-1]).write_bytes(b"flv")
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        out = main.VIDEO_CACHE_DIR / "out.flv"
+        with mock.patch.object(main.subprocess, "run", side_effect=fake_run):
+            self.assertTrue(main._encode_video_clip(self.clip, out))
+        self.assertTrue(out.exists())
+        ffmpeg = [c for c in calls if c[0] == "ffmpeg"]
+        self.assertEqual(len(ffmpeg), 1)
+        return ffmpeg[0][ffmpeg[0].index("-vf") + 1], [c[0] for c in calls]
+
+    def test_default_is_1_5_seconds(self):
+        env = {k: v for k, v in os.environ.items() if k != "VIDEO_FADE_SEC"}
+        out = subprocess.run(
+            [sys.executable, "-c", "import main; print(main.VIDEO_FADE_SEC)"],
+            cwd=Path(__file__).resolve().parents[1], env=env,
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(out.stdout.strip().splitlines()[-1], "1.5")
+
+    def test_long_clip_gets_fade_in_and_out(self):
+        vf, _ = self._encode(1.5, 90.0)
+        self.assertIn("fade=t=in:st=0:d=1.500", vf)
+        self.assertIn("fade=t=out:st=88.500:d=1.500", vf)
+        self.assertTrue(vf.endswith("format=yuv420p"))
+
+    def test_ch1_short_clip_with_half_second_fade(self):
+        # video.md: Ch1 15s clips use VIDEO_FADE_SEC=0.5
+        vf, _ = self._encode(0.5, 15.0)
+        self.assertIn("fade=t=in:st=0:d=0.500", vf)
+        self.assertIn("fade=t=out:st=14.500:d=0.500", vf)
+
+    def test_fade_capped_to_fifth_of_duration(self):
+        vf, _ = self._encode(1.5, 5.0)
+        self.assertIn("fade=t=in:st=0:d=1.000", vf)
+        self.assertIn("fade=t=out:st=4.000:d=1.000", vf)
+
+    def test_too_short_clip_keeps_hard_edges(self):
+        vf, _ = self._encode(1.5, 3.0)
+        self.assertNotIn("fade=", vf)
+
+    def test_probe_failure_keeps_hard_edges(self):
+        vf, _ = self._encode(1.5, None)
+        self.assertNotIn("fade=", vf)
+
+    def test_zero_disables_without_probe(self):
+        vf, progs = self._encode(0.0, 90.0)
+        self.assertNotIn("fade=", vf)
+        self.assertNotIn("ffprobe", progs)
+
+    def test_signature_changes_with_fade(self):
+        main.VIDEO_FADE_SEC = 1.5
+        a = main._video_signature(self.clip)
+        main.VIDEO_FADE_SEC = 0.5
+        b = main._video_signature(self.clip)
+        self.assertNotEqual(a, b)
+        main.VIDEO_FADE_SEC = 0.5
+        self.assertEqual(b, main._video_signature(self.clip))
+
+    def test_probe_media_duration_parses_ffprobe(self):
+        done = subprocess.CompletedProcess([], 0, stdout="12.34\n", stderr="")
+        with mock.patch.object(main.subprocess, "run", return_value=done):
+            self.assertAlmostEqual(main._probe_media_duration(self.clip), 12.34)
+        with mock.patch.object(main.subprocess, "run", side_effect=OSError("no ffprobe")):
+            self.assertIsNone(main._probe_media_duration(self.clip))
 
 
 if __name__ == "__main__":

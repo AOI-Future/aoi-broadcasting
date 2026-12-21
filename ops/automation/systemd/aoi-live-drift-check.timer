@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly drift check of ~/services/aoi-broadcasting against git
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
