@@ -11,3 +11,22 @@ ops/.last-log-ts*
 ops/.watchdog-*
 ops/watchdog-*.log
 loop-media/
+
+# --- live checkout (~/services/aoi-broadcasting) runtime files ---
+# Secrets: the live .env stays untracked (examples are re-included above).
+.env
+# Per-host broadcast assets
+assets/background.png
+assets/ch*/
+# Encode cache / venv / logs / state
+video_cache/
+ops/yt-venv/
+*.log
+*.log.*.gz
+ops/**/logs/
+ops/**/state/
+# Manual backups and stale copies
+*.bak*
+*.bak-*
+ops-scripts/
+ops/automation/NEED_DAEMON_RELOAD.txt
