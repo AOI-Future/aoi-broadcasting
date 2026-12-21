@@ -13,6 +13,8 @@ Reports, as JSON:
   - audio: packet interval min/max vs 1024/rate and deviation from ideal time
   - av_start_offset / av_drift: video-minus-audio time at the start, and how
     much that offset changed by the end (drift between the two)
+  - video_dts / audio_dts: DTS strictly increases in file order (no step back
+    at a lap boundary with -c:v copy)
   - max_keyframe_gap: longest time between keyframes (video is copied, so this
     comes straight from the source encode; YouTube wants <= 4 s)
   - audio_rms (optional): the quietest 20 ms window relative to the median,
@@ -42,6 +44,21 @@ def packets(path: str, stream: str, tail: float = 0.0) -> list[float]:
     # A recording cut with -t (or a killed stream) ends mid-GOP: the last
     # B-frames are missing, which is an artifact of the cut, not of a lap.
     return [t for t in ts if t <= ts[-1] - tail] if tail else ts
+
+
+def dts_order(path: str, stream: str) -> dict:
+    """DTS in file order must strictly increase. A lap boundary that steps
+    DTS back makes the muxer clamp it ("Non-monotonic DTS ... changing to"),
+    which shows up here as a repeated or backward DTS."""
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", stream,
+         "-show_entries", "packet=dts_time", "-of", "csv=p=0", path],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    dts = [float(x.strip(",")) for x in out.split() if x.strip(",") not in ("", "N/A")]
+    bad = [i for i in range(1, len(dts)) if dts[i] <= dts[i - 1]]
+    return {"packets": len(dts), "non_increasing": len(bad),
+            "first_at_s": round(dts[bad[0]], 3) if bad else None}
 
 
 def max_keyframe_gap(path: str) -> float:
@@ -112,6 +129,8 @@ def main() -> int:
                     help="frame count of one lap of the source video")
     ap.add_argument("--audio-rate", type=int, default=44100)
     ap.add_argument("--audio-rms", action="store_true")
+    ap.add_argument("--skip-period", action="store_true",
+                    help="skip the frame-hash check (it decodes every frame; slow for 24 h)")
     ap.add_argument("--tail", type=float, default=1.0,
                     help="seconds at the end to ignore (cut point of the recording)")
     ap.add_argument("--max-keyframe-gap", type=float, default=4.0,
@@ -128,9 +147,13 @@ def main() -> int:
         # Start offset between the streams, and how much it changed by the end.
         "av_start_offset": round(v[0] - au[0], 4),
         "av_drift": 0.0,
+        "video_dts": dts_order(a.path, "v:0"),
+        "audio_dts": dts_order(a.path, "a:0"),
         "max_keyframe_gap": max_keyframe_gap(a.path),
-        "video_period": video_period(a.path, a.video_frames, math.ceil(a.tail * a.fps)),
     }
+    if not a.skip_period:
+        report["video_period"] = video_period(a.path, a.video_frames,
+                                              math.ceil(a.tail * a.fps))
     # Each stream is checked against its own ideal clock (index * step), so the
     # drift between them is the difference of their end offsets. Comparing the
     # last packets directly would mostly measure where -t cut each stream.
@@ -149,7 +172,9 @@ def main() -> int:
     if (vs["max_dev_from_ideal"] > a.max_drift or as_["max_dev_from_ideal"] > a.max_drift
             or abs(report["av_drift"]) > a.max_drift):
         problems.append("drift from ideal time")
-    if report["video_period"]["period_mismatches"]:
+    if report["video_dts"]["non_increasing"] or report["audio_dts"]["non_increasing"]:
+        problems.append("DTS not strictly increasing")
+    if not a.skip_period and report["video_period"]["period_mismatches"]:
         problems.append("video frames not periodic")
     if report["max_keyframe_gap"] > a.max_keyframe_gap:
         problems.append("keyframe interval too long for YouTube")

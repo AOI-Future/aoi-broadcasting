@@ -46,6 +46,13 @@ def env_int(name: str, default: int, minimum: int = 0) -> int:
     return max(minimum, value)
 
 
+def env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "").strip())
+    except ValueError:
+        return default
+
+
 def valid_stream_key(key: str) -> bool:
     """Stream keys must be non-empty and free of whitespace/control/slash."""
     return bool(key) and not _CONTROL_RE.search(key) and "/" not in key
@@ -68,6 +75,15 @@ class Config:
     heartbeat_file: str = HEARTBEAT_FILE_DEFAULT
     realtime: bool = True
     webhook: str = field(default="", repr=False)
+    # A run shorter than this counts as a failed start.
+    healthy_run: int = 60
+    # Exit non-zero after this many failed starts in a row, so Docker
+    # (restart: unless-stopped) restarts the whole container.
+    max_consecutive_failures: int = 10
+    # Alert when output time advanced slower than slow_speed x real time over
+    # the last slow_after seconds (the host cannot keep up with -re).
+    slow_speed: float = 0.9
+    slow_after: int = 60
 
     @property
     def destination(self) -> str:
@@ -98,6 +114,10 @@ class Config:
             heartbeat_file=e("LOOP_HEARTBEAT_FILE", HEARTBEAT_FILE_DEFAULT),
             realtime=e("LOOP_REALTIME", "true").strip().lower() in ("1", "true", "yes"),
             webhook=e("DISCORD_WEBHOOK_URL", "").strip(),
+            healthy_run=env_int("LOOP_HEALTHY_RUN", 60, minimum=1),
+            max_consecutive_failures=env_int("LOOP_MAX_CONSECUTIVE_FAILURES", 10, minimum=1),
+            slow_speed=env_float("LOOP_SLOW_SPEED", 0.9),
+            slow_after=env_int("LOOP_SLOW_AFTER", 60, minimum=1),
         )
 
     def validate(self) -> list[str]:
@@ -150,13 +170,17 @@ def build_command(cfg: Config) -> list[str]:
 class ProgressWatch:
     """Tracks the ffmpeg -progress out_time and when it last advanced."""
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, window: float = 60.0):
         self._clock = clock
+        self.window = window
         self._lock = threading.Lock()
         self.out_time_us = -1
         self.last_advance = clock()
         self.speed = ""
         self.ended = False
+        # (wall, out_time_us) samples for the recent speed; ffmpeg's own speed=
+        # is an average since start and hides a slowdown after a long run.
+        self.samples: collections.deque[tuple[float, int]] = collections.deque()
 
     def feed(self, line: str) -> bool:
         """Feed one progress line. Returns True when output time advanced."""
@@ -164,7 +188,7 @@ class ProgressWatch:
         if not sep:
             return False
         if key == "speed":
-            self.speed = value.strip()
+            self.speed = value.strip()  # ffmpeg's average since start; logged only
         elif key == "progress" and value.strip() == "end":
             self.ended = True
         elif key in ("out_time_us", "out_time_ms"):
@@ -175,13 +199,31 @@ class ProgressWatch:
             with self._lock:
                 if us > self.out_time_us:
                     self.out_time_us = us
-                    self.last_advance = self._clock()
+                    self.last_advance = now = self._clock()
+                    self.samples.append((now, us))
+                    while len(self.samples) > 2 and now - self.samples[1][0] >= self.window:
+                        self.samples.popleft()
                     return True
         return False
 
     def stalled_for(self) -> float:
         with self._lock:
             return self._clock() - self.last_advance
+
+    def recent_speed(self) -> float | None:
+        """Output seconds per wall second over the last `window` seconds.
+
+        None until a full window has been observed. Measured to now, so a
+        stalled stream reads as slow as well.
+        """
+        with self._lock:
+            if not self.samples:
+                return None
+            t0, us0 = self.samples[0]
+            span = self._clock() - t0
+            if span < self.window:
+                return None
+            return (self.out_time_us - us0) / 1e6 / span
 
 
 class Backoff:
@@ -247,6 +289,9 @@ class Streamer:
         self.stopping = False
         self.backoff = Backoff(cfg.backoff_min, cfg.backoff_max, cfg.stable_after)
         self.alarm = RestartAlarm(cfg.alert_restarts_per_hour)
+        # Slow-speed alerts: at most one per hour.
+        self.slow_alarm = RestartAlarm(1)
+        self.failures = 0
 
     def _pump_stderr(self, stream) -> None:
         for raw in iter(stream.readline, ""):
@@ -263,7 +308,8 @@ class Streamer:
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL, text=True, bufsize=1,
         )
-        watch = ProgressWatch()
+        watch = ProgressWatch(window=cfg.slow_after)
+        slow_alerted = False
         err_thread = threading.Thread(target=self._pump_stderr, args=(self.proc.stderr,), daemon=True)
         err_thread.start()
 
@@ -291,6 +337,12 @@ class Streamer:
             if stalled >= cfg.stall_timeout:
                 self._kill()
                 return f"output time did not advance for {stalled:.0f}s"
+            speed = watch.recent_speed()
+            if speed is not None and speed < cfg.slow_speed and not slow_alerted:
+                slow_alerted = True  # once per ffmpeg run, and at most once per hour
+                if self.slow_alarm.record():
+                    notify(cfg, f"CH3 loop: speed {speed:.2f}x over the last "
+                                f"{cfg.slow_after}s (below {cfg.slow_speed}x)")
             time.sleep(1)
 
     def _kill(self) -> None:
@@ -306,13 +358,19 @@ class Streamer:
     def stop(self, *_args) -> None:
         self.stopping = True
 
-    def serve(self) -> None:
+    def serve(self) -> int:
+        """Stream until SIGTERM (returns 0) or too many failed starts (returns 1)."""
         while not self.stopping:
             started = time.monotonic()
             reason = self.run_once()
             if self.stopping:
                 break
             ran_for = time.monotonic() - started
+            self.failures = self.failures + 1 if ran_for < self.cfg.healthy_run else 0
+            if self.failures >= self.cfg.max_consecutive_failures:
+                notify(self.cfg, f"CH3 loop: {self.failures} failed starts in a row "
+                                 f"(last: {reason}); exiting so Docker restarts the container")
+                return 1
             delay = self.backoff.next_delay(ran_for)
             log.warning("stream ended after %.0fs (%s); reconnecting in %ds",
                         ran_for, reason, delay)
@@ -324,6 +382,7 @@ class Streamer:
                     break
                 time.sleep(1)
         log.info("stopped")
+        return 0
 
 
 def main() -> int:
@@ -343,8 +402,7 @@ def main() -> int:
     streamer = Streamer(cfg)
     signal.signal(signal.SIGTERM, streamer.stop)
     signal.signal(signal.SIGINT, streamer.stop)
-    streamer.serve()
-    return 0
+    return streamer.serve()
 
 
 if __name__ == "__main__":

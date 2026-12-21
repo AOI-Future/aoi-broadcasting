@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -166,6 +167,126 @@ class RunOnceTests(unittest.TestCase):
         self.assertIn("rc=1", reason)
         self.assertNotIn(KEY, logs)
         self.assertIn("***", logs)
+
+
+class RecentSpeedTests(unittest.TestCase):
+    def test_speed_over_window_and_stall_reads_slow(self):
+        clock = FakeClock()
+        w = stream.ProgressWatch(clock=clock, window=10)
+        for t in range(0, 21):
+            clock.t = t
+            w.feed(f"out_time_us={t * 1_000_000}")
+        self.assertAlmostEqual(w.recent_speed(), 1.0, places=2)
+        # Half speed for a full window.
+        for t in range(21, 41):
+            clock.t = t
+            w.feed(f"out_time_us={int(20e6 + (t - 20) * 0.5e6)}")
+        self.assertLess(w.recent_speed(), 0.6)
+
+    def test_none_until_window_seen(self):
+        clock = FakeClock()
+        w = stream.ProgressWatch(clock=clock, window=10)
+        w.feed("out_time_us=1")
+        clock.t = 5
+        self.assertIsNone(w.recent_speed())
+
+
+FAKE_FFMPEG = r"""#!/usr/bin/env python3
+import os, signal, sys, time
+mode = os.environ.get("FAKE_MODE", "ok")
+if mode == "fail":
+    print("Connection refused", file=sys.stderr)
+    sys.exit(1)
+def bye(*_):
+    open(os.environ["FAKE_MARK"], "w").write("terminated")
+    sys.exit(255)
+signal.signal(signal.SIGTERM, bye)
+rate = 0.5 if mode == "slow" else 1.0
+t0 = time.time()
+while True:
+    us = int((time.time() - t0) * rate * 1e6) + 1
+    print(f"out_time_us={us}\nspeed={rate}x\nprogress=continue", flush=True)
+    time.sleep(0.2)
+"""
+
+
+class ServeProcessTests(unittest.TestCase):
+    """Runs stream.py as a process with a fake ffmpeg first on PATH."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        fake = d / "ffmpeg"
+        fake.write_text(FAKE_FFMPEG)
+        fake.chmod(0o755)
+        (d / "v.mp4").write_bytes(b"x")
+        (d / "a.wav").write_bytes(b"x")
+        self.env = {
+            "PATH": f"{d}:{os.environ['PATH']}",
+            "STREAM_URL": "rtmp://127.0.0.1:1/live", "STREAM_KEY": KEY,
+            "LOOP_VIDEO": str(d / "v.mp4"), "LOOP_AUDIO": str(d / "a.wav"),
+            "LOOP_HEARTBEAT_FILE": str(d / "hb"), "FAKE_MARK": str(d / "mark"),
+            "LOOP_BACKOFF_MIN": "1", "LOOP_BACKOFF_MAX": "1",
+        }
+        self.d = d
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def start(self, **extra):
+        import subprocess
+        script = Path(__file__).resolve().parent.parent / "loop" / "stream.py"
+        return subprocess.Popen([sys.executable, str(script)], env={**self.env, **extra},
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def wait_for(self, path, timeout=10):
+        end = time.time() + timeout
+        while time.time() < end and not path.exists():
+            time.sleep(0.1)
+        return path.exists()
+
+    def test_sigterm_stops_ffmpeg_and_exits_zero(self):
+        import signal
+        p = self.start()
+        try:
+            self.assertTrue(self.wait_for(self.d / "hb"), "heartbeat never written")
+            p.send_signal(signal.SIGTERM)
+            out, _ = p.communicate(timeout=15)
+        finally:
+            if p.poll() is None:
+                p.kill()
+        self.assertEqual(p.returncode, 0, out)
+        self.assertEqual((self.d / "mark").read_text(), "terminated")
+        self.assertIn("stopped", out)
+        self.assertNotIn(KEY, out)
+
+    def test_consecutive_failures_exit_nonzero(self):
+        p = self.start(FAKE_MODE="fail", LOOP_MAX_CONSECUTIVE_FAILURES="3")
+        out, _ = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 1, out)
+        self.assertEqual(out.count("starting ffmpeg"), 3)
+        self.assertIn("3 failed starts in a row", out)
+        self.assertNotIn(KEY, out)
+
+    def test_slow_speed_alerts_once(self):
+        import signal
+        p = self.start(FAKE_MODE="slow", LOOP_SLOW_AFTER="2")
+        try:
+            end = time.time() + 15
+            lines = []
+            while time.time() < end:
+                line = p.stdout.readline()
+                lines.append(line)
+                if "ALERT" in line:
+                    break
+            p.send_signal(signal.SIGTERM)
+            rest, _ = p.communicate(timeout=15)
+        finally:
+            if p.poll() is None:
+                p.kill()
+        out = "".join(lines) + rest
+        self.assertEqual(out.count("ALERT"), 1, out)
+        self.assertIn("below 0.9x", out)
 
 
 if __name__ == "__main__":
