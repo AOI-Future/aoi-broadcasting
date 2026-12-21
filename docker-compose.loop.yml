@@ -1,0 +1,38 @@
+# CH3 loop streamer — separate project from CH1/CH2 (docker-compose.yml).
+# Always pass both -p and -f so CH1/CH2 are never touched:
+#   docker compose -p aoi-loop-ch3 -f docker-compose.loop.yml up -d --build
+#   docker compose -p aoi-loop-ch3 -f docker-compose.loop.yml down
+name: aoi-loop-ch3
+
+services:
+  ch3:
+    build: ./loop
+    image: aoi-loop-ch3:local
+    container_name: aoi-loop-ch3
+    restart: unless-stopped
+    env_file:
+      - .env.loop.ch3
+    volumes:
+      # Host dir holding video.mp4 (silent loop) and audio.wav (61-min master).
+      - ${LOOP_MEDIA_DIR_CH3:-./loop-media/ch3}:/data/loop:ro
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+    cpus: 0.5
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python3", "/app/healthcheck.py"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
