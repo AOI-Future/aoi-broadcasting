@@ -61,6 +61,17 @@ class LiveDriftCheckTests(unittest.TestCase):
         self.assertIn("DRY notify", res.stdout)
         self.assertIn("extra.py", res.stdout)
 
+    def test_failed_delivery_is_retried_next_run(self):
+        env_file = Path(self._tmp.name) / "notify.env"
+        env_file.write_text("DISCORD_WEBHOOK_URL=http://127.0.0.1:9/unreachable\n")
+        self.env["AOI_NOTIFY_ENV_FILE"] = str(env_file)
+        (self.repo / "extra.py").write_text("x")
+        for _ in range(2):
+            res = self._run()
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("notify failed", res.stdout)
+        self.assertFalse((Path(self.env["AOI_DRIFT_STATE_DIR"]) / "last").exists())
+
     def test_large_dirty_set_still_notifies(self):
         for i in range(1500):
             (self.repo / f"untracked_file_with_a_long_name_{i:05d}.txt").write_text("x")

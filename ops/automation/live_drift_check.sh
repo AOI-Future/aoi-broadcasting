@@ -7,7 +7,8 @@
 # ops/automation/README.md "配信用フォルダの運用").
 #
 # Notifies Discord only when the dirty set changes (and once a day while it
-# stays dirty), plus once when the tree becomes clean again.
+# stays dirty), plus once when the tree becomes clean again. A failed delivery
+# leaves the state untouched so the next hourly run retries.
 #
 # Usage:
 #   bash ops/automation/live_drift_check.sh            # check + notify
@@ -36,8 +37,12 @@ notify() {
     log "no DISCORD_WEBHOOK_URL; message only logged"
     return 0
   fi
-  python3 -c 'import json,sys; print(json.dumps({"content": sys.argv[1]}))' "$msg" \
-    | curl -fsS -m 15 -H 'Content-Type: application/json' -d @- "$url" >/dev/null 2>&1 || true
+  if python3 -c 'import json,sys; print(json.dumps({"content": sys.argv[1]}))' "$msg" \
+      | curl -fsS -m 15 -H 'Content-Type: application/json' -d @- "$url" >/dev/null 2>&1; then
+    return 0
+  fi
+  log "notify failed; state not updated so the next run retries"
+  return 1
 }
 
 porcelain="$(git -C "$LIVE_ROOT" status --porcelain 2>&1)" || {
@@ -56,7 +61,7 @@ fi
 if [[ -z "$porcelain" ]]; then
   log "clean"
   if [[ -n "$prev_sig" && "$prev_sig" != "clean" ]]; then
-    notify "✅ **aoi-broadcasting**: 配信用フォルダが main と同じ状態に戻りました"
+    notify "✅ **aoi-broadcasting**: 配信用フォルダが main と同じ状態に戻りました" || exit 0
   fi
   [[ "$DRY_RUN" -eq 1 ]] || printf 'clean %s\n' "$now" > "$state"
   exit 0
@@ -77,6 +82,6 @@ if [[ "$sig" != "$prev_sig" ]] || (( now - ${prev_ts:-0} >= REMIND_SEC )); then
   notify "⚠️ **aoi-broadcasting**: 配信用フォルダ（${LIVE_ROOT}）に git 外の変更が ${count} 件あります。緊急の直接修正なら、その日のうちに PR にしてください。
 \`\`\`
 ${sample}
-\`\`\`"
+\`\`\`" || exit 0
   [[ "$DRY_RUN" -eq 1 ]] || printf '%s %s\n' "$sig" "$now" > "$state"
 fi
