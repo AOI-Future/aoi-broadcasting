@@ -42,7 +42,7 @@ LOG="$LOG_DIR/$TASK-$(date +%Y%m%d-%H%M%S).log"
 
 log() { printf '[%s] %s\n' "$(date -Iseconds)" "$*" | tee -a "$LOG"; }
 
-# --- weekly-batch gating: only the Mondays listed in PLAN-2026-12 ------------
+# --- weekly-batch gating: only the Mondays in weekly-batch-dates.txt ---------
 if [[ "$TASK" == "weekly-batch" ]]; then
   DATES="$AUTO/weekly-batch-dates.txt"
   if ! grep -qx "$TODAY" <(grep -v '^#' "$DATES"); then
@@ -62,8 +62,29 @@ export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 CLAUDE="$(command -v claude || true)"
 [[ -n "$CLAUDE" ]] || { log "claude CLI not found"; exit 1; }
 
+PROMPT="$(cat "$PROMPT_FILE")"
+
+# --- weekly-batch: Suno only fills what the local (ACE) tracks left open on CH1 -
+# The count comes from ch1_topup.py, never from the model. Any failure means 7.
+if [[ "$TASK" == "weekly-batch" ]]; then
+  BATCH_START="$(date +%s)"
+  COUNTS="$(python3 "$AUTO/ch1_topup.py" target --start "$BATCH_START" || true)"
+  if [[ "$COUNTS" =~ ^([0-7])\ ([0-9]+|na)$ ]]; then
+    CH1_SUNO="${BASH_REMATCH[1]}"
+    CH1_LOCAL="${BASH_REMATCH[2]}"
+  else
+    CH1_SUNO=7
+    CH1_LOCAL=na
+  fi
+  PROMPT+="
+
+今回の曲数（スクリプトで確定済み。数え直さない・変えない）:
+- Ch1: ${CH1_SUNO} 曲
+- Ch2: 7 曲"
+fi
+
 CMD=(
-  "$CLAUDE" -p "$(cat "$PROMPT_FILE")"
+  "$CLAUDE" -p "$PROMPT"
   --model claude-sonnet-5-5
   --allowedTools "mcp__suno__*" Bash Read Write Edit Glob Grep
   --output-format text
@@ -71,15 +92,21 @@ CMD=(
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   printf '%q ' "${CMD[@]:0:1}"; echo "-p <$PROMPT_FILE> ${CMD[*]:3}"
+  [[ "$TASK" != "weekly-batch" ]] || echo "ch1: local=$CH1_LOCAL suno=$CH1_SUNO"
   exit 0
 fi
 
 log "start task=$TASK repo=$REPO"
+[[ "$TASK" != "weekly-batch" ]] || log "ch1: local=$CH1_LOCAL suno=$CH1_SUNO"
 cd "$REPO"
 set +e
 "${CMD[@]}" 2>&1 | tee -a "$LOG"
 rc=${PIPESTATUS[0]}
 set -e
+if [[ "$TASK" == "weekly-batch" ]]; then
+  log "$(python3 "$AUTO/ch1_topup.py" summary --start "$BATCH_START" --local "$CH1_LOCAL" \
+    || echo "CH1 週次結果: 集計失敗")"
+fi
 log "end rc=$rc"
 
 if [[ "$TASK" == "weekly-batch" && "$rc" -eq 0 ]]; then
