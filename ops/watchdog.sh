@@ -13,9 +13,13 @@ COMPOSE_DIR="$HOME/services/aoi-broadcasting"
 COMPOSE_SERVICE="$CHANNEL"
 DISCORD_WEBHOOK_URL="$(grep DISCORD_WEBHOOK_URL "$HOME/clawd/.env" 2>/dev/null | cut -d= -f2-)"
 LOG_PREFIX="[broadcasting-${CHANNEL}]"
-YT_DLP="/home/shugo/.local/share/yt-dlp-venv/bin/yt-dlp"
+YT_DLP="${YT_DLP:-/home/shugo/.local/share/yt-dlp-venv/bin/yt-dlp}"
 YT_VENV_PYTHON="$COMPOSE_DIR/ops/yt-venv/bin/python3"
 YT_GO_LIVE_PY="$COMPOSE_DIR/ops/yt_go_live.py"
+YT_BOUND_PY="$COMPOSE_DIR/ops/yt_bound_broadcast.py"
+YT_WATCH_PAGE_PY="$COMPOSE_DIR/ops/yt_watch_page.py"
+# Discord への既存の通知経路。webhook はこのスクリプト側が持つので、ここでは値を扱わない
+ALERT_RUNNER="${ALERT_RUNNER:-/home/shugo/ops/orca-fleet/bin/run-with-alert.sh}"
 
 ENV_FILE="$COMPOSE_DIR/.env.${CHANNEL}"
 YOUTUBE_WATCH_URL="$(grep YOUTUBE_WATCH_URL "$ENV_FILE" 2>/dev/null | cut -d= -f2-)"
@@ -61,6 +65,9 @@ COOLDOWN_FILE="$COMPOSE_DIR/ops/.watchdog-cooldown-${CHANNEL}"
 LOG_TS_FILE="$COMPOSE_DIR/ops/.last-log-ts-${CHANNEL}"
 LV2_INCONCLUSIVE_STATE="$COMPOSE_DIR/ops/.watchdog-lv2-inconclusive-${CHANNEL}"
 WAS_LIVE_RECOVERY_FILE="$COMPOSE_DIR/ops/.watchdog-was-live-recovery-${CHANNEL}"
+LV2_UNKNOWN_STATE="$COMPOSE_DIR/ops/.watchdog-lv2-unknown-${CHANNEL}"
+CAP_NOTIFIED_FILE="$COMPOSE_DIR/ops/.watchdog-notified-cap-${CHANNEL}"
+START_FAIL_NOTIFIED_FILE="$COMPOSE_DIR/ops/.watchdog-notified-start-${CHANNEL}"
 LOG_STALE_SECS=600  # 10分
 COOLDOWN_SECS=900   # 再起動後15分はLv2チェック抑制
 LV2_MAX_RESTARTS=6  # Lv2起因の再起動は最大6回/日。超過後は通知のみ
@@ -76,7 +83,19 @@ notify() {
         curl -s -X POST -H "Content-Type: application/json" \
             -d "{\"content\": \"$escaped\"}" \
             "$DISCORD_WEBHOOK_URL" > /dev/null 2>&1 || true
+    elif [ -x "${ALERT_RUNNER:-}" ]; then
+        # 途中で切れた文字が混ざると Discord に拒否されるので落とす
+        msg=$(printf '%s' "$msg" | iconv -c -f UTF-8 -t UTF-8 2>/dev/null)
+        timeout 30 "$ALERT_RUNNER" "aoi-broadcasting-${CHANNEL}" printf '%s\n' "$msg" > /dev/null 2>&1 || true
     fi
+}
+# 同じ警告を繰り返さない: 前回から $2 秒たっていれば 0 を返し、時刻を記録する
+notify_due() {
+    local last now
+    last=$(cat "$1" 2>/dev/null || echo 0)
+    now=$(date +%s)
+    [ $((now - last)) -ge "$2" ] || return 1
+    echo "$now" > "$1"
 }
 
 get_fail_count() { cat "$1" 2>/dev/null || echo 0; }
@@ -125,10 +144,22 @@ last_frame() {
 }
 
 # コンテナ完全再作成（restart ではなく rm + up で RTMP 接続を新規確立）
-# 再作成後にYouTubeのGo Liveを最大3分ポーリングし、成功ならWATCH_URLを自動更新
-# 戻り値: 0=再作成+YouTubeライブ確認, 1=再作成したがライブ未確認
+# 配信枠を作り直す（yt_go_live.py は今の枠を終了させる）のは、今の枠の配信なしを確認できたときだけ。
+# 枠が生きている・判断できないときは、枠を残してコンテナだけ作り直す。
+# $2=if-dead: 枠の配信なしを確認できなければ、コンテナにも触らず中止する
+# 戻り値: 0=再作成した, 1=再作成したがライブ未確認, 2=中止
 do_restart() {
-    local reason="$1"
+    local reason="$1" keep_frame=0
+    if [ -n "${YOUTUBE_WATCH_URL:-}" ]; then
+        own_frame_state
+        if [ "$FRAME_STATE" != "offline" ]; then
+            if [ "${2:-}" = "if-dead" ]; then
+                log "Restart cancelled: frame is ${FRAME_STATE} (${FRAME_WHY})"
+                return 2
+            fi
+            keep_frame=1
+        fi
+    fi
     log "Recreating container ($reason)..."
 
     # Step 1: コンテナ停止（RTMP切断）
@@ -139,7 +170,7 @@ do_restart() {
     # Step 2: YouTube Data API — 旧broadcast終了 + 新broadcast作成
     # ※ docker compose up -d の前に実行することが必須:
     #   up -d 後だとRTMPが旧broadcastに再接続し、enableAutoStartが発火しない
-    if [ -x "${YT_VENV_PYTHON:-}" ] && [ -f "${YT_GO_LIVE_PY:-}" ]; then
+    if [ "$keep_frame" -eq 0 ] && [ -x "${YT_VENV_PYTHON:-}" ] && [ -f "${YT_GO_LIVE_PY:-}" ]; then
         log "Pre-start: calling yt_go_live.py (end old + create new broadcast)..."
         local api_output api_rc api_url
         local no_monetize_flag=""
@@ -172,57 +203,30 @@ do_restart() {
     docker compose up -d $COMPOSE_SERVICE >> "$COMPOSE_DIR/ops/watchdog-${CHANNEL}.log" 2>&1
     start_cooldown
 
-    # ── フォールバック: yt-dlp でGo Liveをポーリング ──
+    if [ "$keep_frame" -eq 1 ]; then
+        notify "♻️ **NICTIA Radio ${CHANNEL}**: コンテナだけ作り直しました（配信枠はそのまま: ${FRAME_WHY}）"
+        return 0
+    fi
+
+    # ── フォールバック: 今の枠が配信に戻るのを待つ ──
     # YouTube Data API 未設定時 or API 失敗時に使用
-    if [ -z "${YOUTUBE_CHANNEL_ID:-}" ]; then return 1; fi
-    log "Post-restart: waiting for YouTube Go Live (polling channel /live, max 180s)..."
-    local attempt max_attempts=20 poll_interval=30
-    for attempt in $(seq 1 $max_attempts); do
-        sleep $poll_interval
-        local output new_id live_status
-        output=$("$YT_DLP" --no-warnings -j "https://www.youtube.com/channel/${YOUTUBE_CHANNEL_ID}/live" 2>&1)
-        if [ $? -ne 0 ]; then
-            log "Post-restart poll ${attempt}/${max_attempts}: yt-dlp failed, retrying..."
-            continue
-        fi
-        live_status=$(echo "$output" | python3 -c "import json,sys; print(json.load(sys.stdin).get('live_status','unknown'))" 2>/dev/null || echo "unknown")
-        if [ "$live_status" = "is_live" ]; then
-            new_id=$(echo "$output" | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))" 2>/dev/null)
-            log "Post-restart poll ${attempt}/${max_attempts}: YouTube is_live (id=${new_id}), checking HLS delivery..."
-            # HLS到達確認（ゴースト配信チェック）
-            check_hls_delivery "$YOUTUBE_CHANNEL_ID"
-            local hls_rc=$?
-            if [ $hls_rc -eq 0 ]; then
-                log "Post-restart poll ${attempt}/${max_attempts}: live + HLS delivering ✅"
-                if [ -n "$new_id" ] && [ -n "$ENV_FILE" ]; then
-                    local new_url="https://youtube.com/live/${new_id}"
-                    sed -i "s|^YOUTUBE_WATCH_URL=.*|YOUTUBE_WATCH_URL=${new_url}|" "$ENV_FILE"
-                    log "Auto-updated YOUTUBE_WATCH_URL → ${new_url}"
-                    notify "✅ **NICTIA Radio ${CHANNEL}**: コンテナ再作成後、YouTubeライブ+HLS配信を確認
-📋 新WATCH_URL: ${new_url}
-⏱️ Go Live + HLS確認まで: $((attempt * poll_interval))秒"
-                fi
-                clear_was_live_recovery
-                return 0
-            elif [ $hls_rc -eq 1 ]; then
-                log "Post-restart poll ${attempt}/${max_attempts}: is_live but ghost streaming, continue polling..."
-                continue
-            else
-                log "Post-restart poll ${attempt}/${max_attempts}: is_live, HLS inconclusive → treating as success"
-                if [ -n "$new_id" ] && [ -n "$ENV_FILE" ]; then
-                    local new_url="https://youtube.com/live/${new_id}"
-                    sed -i "s|^YOUTUBE_WATCH_URL=.*|YOUTUBE_WATCH_URL=${new_url}|" "$ENV_FILE"
-                    log "Auto-updated YOUTUBE_WATCH_URL → ${new_url}"
-                    notify "✅ **NICTIA Radio ${CHANNEL}**: コンテナ再作成後、YouTubeライブ復旧（HLS判定不能）
-📋 新WATCH_URL: ${new_url}"
-                fi
+    # 別の枠を見つけても、自分の枠と確かめられないので WATCH_URL は書き換えない
+    local own_id attempt max_attempts=20 poll_interval=30
+    own_id=$(watch_id "${YOUTUBE_WATCH_URL:-}")
+    if [ -n "$own_id" ]; then
+        log "Post-restart: waiting for the current frame to go live (max $((max_attempts * poll_interval))s)..."
+        for attempt in $(seq 1 $max_attempts); do
+            sleep $poll_interval
+            page_state "$own_id"
+            if [ "$PAGE_STATE" = "live" ]; then
+                notify "✅ **NICTIA Radio ${CHANNEL}**: コンテナ再作成後、今の枠の配信再開を確認（約$((attempt * poll_interval))秒）"
                 clear_was_live_recovery
                 return 0
             fi
-        fi
-        log "Post-restart poll ${attempt}/${max_attempts}: live_status=${live_status}, retrying..."
-    done
-    log "Post-restart: YouTube Go Live not detected within $((max_attempts * poll_interval))s"
+        done
+    fi
+    notify "🚨 **NICTIA Radio ${CHANNEL}**: コンテナは作り直しましたが、配信枠を作れず、配信再開を確認できません
+💡 YouTube の認証（yt_auth.py）と配信枠を確認してください"
     return 1
 }
 
@@ -257,68 +261,171 @@ in_was_live_recovery() {
     return 0
 }
 
-# チャンネルの /live エンドポイントで直接ライブ状態を確認（WATCH_URLが古い場合のフォールバック）
-check_youtube_channel_live() {
-    local channel_id="$1"
-    if [ -z "$channel_id" ]; then return 2; fi
+# ─── 配信枠の確認 ───
+# yt-dlp と視聴ページの2つの方法で見て、live / offline / unknown を決める。
+#   live    どちらかで配信中と分かった
+#   offline 両方で配信なしと分かった
+#   unknown それ以外（片方しか分からない、食い違う、bot 確認、通信エラーなど）
 
-    local output
-    output=$("$YT_DLP" --no-warnings --flat-playlist -j "https://www.youtube.com/channel/${channel_id}/live" 2>&1)
-    local rc=$?
-
-    if [ $rc -eq 0 ] && echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); exit(0 if d.get('live_status')=='is_live' else 1)" 2>/dev/null; then
-        local new_id
-        new_id=$(echo "$output" | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))" 2>/dev/null)
-        log "Lv2 YouTube channel /live: stream is live ✅ (id=${new_id})"
-        # WATCH_URL を自動更新
-        if [ -n "$new_id" ] && [ -n "$ENV_FILE" ]; then
-            local new_url="https://youtube.com/live/${new_id}"
-            local current_url
-            current_url=$(grep YOUTUBE_WATCH_URL "$ENV_FILE" 2>/dev/null | cut -d= -f2-)
-            if [ "$current_url" != "$new_url" ]; then
-                sed -i "s|^YOUTUBE_WATCH_URL=.*|YOUTUBE_WATCH_URL=${new_url}|" "$ENV_FILE"
-                log "Auto-updated YOUTUBE_WATCH_URL: ${current_url} → ${new_url}"
-                notify "🔄 **NICTIA Radio ${CHANNEL}**: YOUTUBE_WATCH_URL を自動更新しました
-📋 旧URL: ${current_url}
-📋 新URL: ${new_url}"
-            fi
-        fi
-        clear_was_live_recovery
-        return 0
-    fi
-
-    if echo "$output" | grep -qi "not currently live"; then
-        log "Lv2 YouTube channel /live: channel is NOT live ❌"
-        LV2_DETAILS="${LV2_DETAILS}YouTube(channel): ❌ チャンネルがライブ配信中でない / "
-        return 1
-    fi
-
-    log "Lv2 YouTube channel /live: inconclusive (rc=$rc)"
-    return 2
+watch_id() {
+    printf '%s\n' "$1" | sed -nE 's#^.*(/live/|[?&]v=|youtu\.be/)([A-Za-z0-9_-]{11}).*$#\2#p' | head -1
 }
 
+# 視聴ページ → PAGE_STATE, PAGE_WHY
+page_state() {
+    local out
+    out=$(curl -s -m 20 -H "Accept-Language: en" "https://www.youtube.com/watch?v=$1" \
+        | python3 "$YT_WATCH_PAGE_PY" "$1" "${YOUTUBE_CHANNEL_ID:-}" 2>/dev/null)
+    PAGE_STATE="${out%%$'\t'*}"
+    PAGE_WHY="${out#*$'\t'}"
+    case "$PAGE_STATE" in
+        live|offline) ;;
+        *) PAGE_STATE=unknown; PAGE_WHY="${PAGE_WHY:-視聴ページを読めない}" ;;
+    esac
+}
 
-# ─── HLS到達確認（ゴースト配信検知） ───
-# live_status=is_live でも実際に映像が視聴者に届いているかを yt-dlp -g で確認する。
-# ゴースト配信: RTMP接続OK・YouTubeがis_live扱い・でもCDNが映像を配信しない状態
-# returns: 0=配信中, 1=ゴースト配信/未到達, 2=判定不能
-check_hls_delivery() {
-    local channel_id="$1"
-    local url="https://www.youtube.com/channel/${channel_id}/live"
-    local output stream_url rc
-    output=$(timeout 30 "$YT_DLP" --no-warnings -g "$url" 2>&1)
+# yt-dlp → YTDLP_STATE, YTDLP_WHY
+YTDLP_OFFLINE_RE="live stream recording is not available|video is unavailable|video isn.t available anymore|video unavailable|live event has ended|not currently live|begin in a few|live event will begin"
+ytdlp_state() {
+    local url="$1" id="$2" output rc live_status got_id got_channel
+    YTDLP_STATE=unknown
+    output=$(timeout 60 "$YT_DLP" --no-warnings -j "$url" 2>&1)
     rc=$?
-    stream_url=$(echo "$output" | grep -v "^ERROR" | grep -v "^WARNING" | grep -v "^$" | head -1)
-    if [ $rc -eq 0 ] && [ -n "$stream_url" ]; then
-        log "HLS delivery check: stream URL confirmed ✅"
+    if [ $rc -ne 0 ]; then
+        YTDLP_WHY=$(printf '%s\n' "$output" | grep -i "ERROR" | head -1 | cut -c1-80)
+        YTDLP_WHY="${YTDLP_WHY:-取得失敗 rc=$rc}"
+        if printf '%s\n' "$output" | grep -qiE "$YTDLP_OFFLINE_RE"; then YTDLP_STATE=offline; fi
+        return
+    fi
+    read -r live_status got_id got_channel < <(printf '%s' "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+print(d.get('live_status') or '-', d.get('id') or '-', d.get('channel_id') or '-')" 2>/dev/null)
+    if [ "${got_id:-}" != "$id" ]; then
+        YTDLP_WHY="yt-dlp が別の動画を返した"
+        return
+    fi
+    if [ -n "${YOUTUBE_CHANNEL_ID:-}" ] && [ "$got_channel" != "-" ] && [ "$got_channel" != "$YOUTUBE_CHANNEL_ID" ]; then
+        YTDLP_WHY="yt-dlp のチャンネルが一致しない"
+        return
+    fi
+    YTDLP_WHY="live_status=${live_status}"
+    case "$live_status" in
+        is_live)
+            # is_live でも映像が届いていない（ゴースト配信）ことがある
+            check_hls_delivery "$url"
+            if [ $? -eq 1 ]; then
+                YTDLP_STATE=offline
+                YTDLP_WHY="ゴースト配信（is_live だが映像未配信）"
+            else
+                YTDLP_STATE=live
+            fi
+            ;;
+        was_live|post_live)
+            YTDLP_STATE=offline
+            YTDLP_WHY="ライブ終了 (live_status=${live_status})"
+            ;;
+    esac
+}
+
+# 2つの方法を合わせる → FRAME_STATE, FRAME_WHY
+frame_state() {
+    local url="$1" id
+    id=$(watch_id "$url")
+    FRAME_STATE=unknown
+    if [ -z "$id" ]; then
+        FRAME_WHY="YOUTUBE_WATCH_URL から動画IDを読めない"
+        return
+    fi
+    ytdlp_state "$url" "$id"
+    if [ "$YTDLP_STATE" = "live" ]; then
+        FRAME_STATE=live
+        FRAME_WHY="yt-dlp で配信中"
+        return
+    fi
+    page_state "$id"
+    FRAME_WHY="yt-dlp: ${YTDLP_WHY} / 視聴ページ: ${PAGE_WHY}"
+    if [ "$YTDLP_STATE" = "offline" ] && [ "$PAGE_STATE" = "offline" ]; then
+        FRAME_STATE=offline
+    elif [ "$YTDLP_STATE" = "unknown" ] && [ "$PAGE_STATE" = "live" ]; then
+        FRAME_STATE=live
+    fi
+}
+
+# 映像の配信先 URL を取れるか。returns: 0=配信中, 1=未到達, 2=判定不能
+check_hls_delivery() {
+    local output rc
+    output=$(timeout 30 "$YT_DLP" --no-warnings -g "$1" 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ] && printf '%s\n' "$output" | grep -q '^http'; then
         return 0
     fi
-    if echo "$output" | grep -qi "not currently live\|begin in a few\|recording is not available\|This live event will begin"; then
-        log "HLS delivery check: not delivering (ghost streaming or not yet live) ❌"
+    if printf '%s\n' "$output" | grep -qiE "$YTDLP_OFFLINE_RE"; then
         return 1
     fi
     log "HLS delivery check: inconclusive (rc=$rc)"
     return 2
+}
+
+# 今の枠が配信していないとき、同じ stream key の新しい枠があるかを調べる。
+# 書き換えるのは API で自分の枠と確定できたときだけ。
+# returns: 0=自分の新しい枠に切り替えた, 1=配信なし, 2=判断できない
+#   （別の配信があり自分のものか分からない、または API は自分の枠を配信中と返している）
+resolve_offline_frame() {
+    local own_id out ids id other own_active=0 own_page_why="$PAGE_WHY"
+    own_id=$(watch_id "$YOUTUBE_WATCH_URL")
+    if [ -x "$YT_VENV_PYTHON" ] && [ -f "$YT_BOUND_PY" ] \
+        && out=$(timeout 60 "$YT_VENV_PYTHON" "$YT_BOUND_PY" --channel "${CHANNEL^^}" --env-file "$ENV_FILE" 2>/dev/null); then
+        ids=$(printf '%s\n' "$out" | sed -nE 's/^BOUND_ID=([A-Za-z0-9_-]{11})$/\1/p')
+        for id in $ids; do
+            if [ "$id" = "$own_id" ]; then own_active=1; continue; fi
+            page_state "$id"
+            if [ "$PAGE_STATE" = "live" ]; then
+                YOUTUBE_WATCH_URL="https://youtube.com/live/${id}"
+                sed -i "s|^YOUTUBE_WATCH_URL=.*|YOUTUBE_WATCH_URL=${YOUTUBE_WATCH_URL}|" "$ENV_FILE"
+                notify "🔄 **NICTIA Radio ${CHANNEL}**: 同じ stream key の新しい枠を確認し、YOUTUBE_WATCH_URL を更新しました
+📋 ${own_id} → ${id}"
+                return 0
+            elif [ "$PAGE_STATE" = "unknown" ]; then
+                FRAME_WHY="${FRAME_WHY} / 同じ stream key の別の枠 ${id} の状態が分からない"
+                return 2
+            fi
+        done
+        # API では配信中なのに「終了」「枠が無い」と見えるなら、見る側の誤りかもしれない。枠を終わらせない。
+        # 映像が来ていないだけの枠（ゴースト配信）は API でも配信中のままなので、これまでどおり作り直す
+        if [ "$own_active" -eq 1 ] && [[ "$YTDLP_WHY" != "ゴースト配信"* ]]; then
+            case "$own_page_why" in
+                "ライブ終了"*|"枠が無い"*)
+                    FRAME_WHY="${FRAME_WHY} / API では自分の枠が配信中"
+                    return 2
+                    ;;
+            esac
+        fi
+        return 1
+    fi
+    # API で確かめられない。チャンネルに別の配信があれば、それが自分の枠かもしれない
+    [ -n "${YOUTUBE_CHANNEL_ID:-}" ] || return 1
+    other=$(timeout 60 "$YT_DLP" --no-warnings --flat-playlist -j "https://www.youtube.com/channel/${YOUTUBE_CHANNEL_ID}/live" 2>/dev/null \
+        | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+print(d.get('id') or '' if d.get('live_status') == 'is_live' else '')" 2>/dev/null)
+    if [ -n "$other" ] && [ "$other" != "$own_id" ]; then
+        FRAME_WHY="${FRAME_WHY} / 同じチャンネルで別の配信 ${other} が動いているが、この局の枠か確かめられない（YOUTUBE_WATCH_URL は書き換えていない）"
+        return 2
+    fi
+    return 1
+}
+
+# この局の枠の状態 → FRAME_STATE, FRAME_WHY（監視先が古いだけなら、新しい枠に切り替えて live）
+own_frame_state() {
+    frame_state "${YOUTUBE_WATCH_URL:-}"
+    [ "$FRAME_STATE" = "offline" ] || return 0
+    resolve_offline_frame
+    case $? in
+        0) FRAME_STATE=live; FRAME_WHY="同じ stream key の新しい枠に切り替え" ;;
+        2) FRAME_STATE=unknown ;;
+    esac
 }
 
 # Migrate old fail state files
@@ -341,9 +448,9 @@ if [ "$STATUS" != "running" ]; then
         reset_fail "$LV2_FAIL_STATE"
         clear_inconclusive_marker
         clear_was_live_recovery
-        rm -f "$LOG_TS_FILE" "$LV2_RESTART_COUNT_FILE"
+        rm -f "$LOG_TS_FILE" "$START_FAIL_NOTIFIED_FILE"
         start_cooldown
-    else
+    elif notify_due "$START_FAIL_NOTIFIED_FILE" 3600; then
         notify "🚨 **NICTIA Radio ${CHANNEL}**: コンテナ起動失敗。手動確認が必要です"
     fi
     exit 0
@@ -383,7 +490,6 @@ else
     reset_fail "$LV2_FAIL_STATE"
     clear_inconclusive_marker
     clear_was_live_recovery
-    rm -f "$LV2_RESTART_COUNT_FILE"
     exit 0
 fi
 
@@ -398,75 +504,6 @@ LV2_INCONCLUSIVE=0
 LV2_DETAILS=""
 LV2_INCONCLUSIVE_DETAILS=""
 
-# YouTube ライブ状態を JSON で確認（--simulate ではVODと区別できないため）
-check_youtube() {
-    local url="$1"
-    if [ -z "$url" ]; then return 0; fi
-
-    local json_output live_status
-    json_output=$("$YT_DLP" --no-warnings -j "$url" 2>&1)
-    local rc=$?
-
-    if [ $rc -ne 0 ]; then
-        local reason
-        reason=$(echo "$json_output" | grep -i "ERROR\|This\|is not" | head -1 | cut -c1-80)
-        if echo "$json_output" | grep -qi "This live stream recording is not available\|video is unavailable\|This video isn't available anymore"; then
-            # stale/終了済みURLはライブ終了と同等 → fail扱いでチャンネル /live フォールバックを発動させる
-            LV2_DETAILS="${LV2_DETAILS}YouTube: ❌ watch URL が終了/無効 (${reason:-取得失敗}) / "
-            log "Lv2 YouTube: watch URL stale/ended ❌ ($reason)"
-            return 1
-        fi
-        LV2_DETAILS="${LV2_DETAILS}YouTube: ❌ ${reason:-取得失敗} / "
-        log "Lv2 YouTube: NOT reachable ❌ ($reason)"
-        return 1
-    fi
-
-    # JSON から live_status を取得
-    live_status=$(echo "$json_output" | python3 -c "import json,sys; print(json.load(sys.stdin).get('live_status','unknown'))" 2>/dev/null || echo "unknown")
-
-    case "$live_status" in
-        is_live)
-            # HLS到達確認（ゴースト配信検知）
-            if [ -n "${YOUTUBE_CHANNEL_ID:-}" ]; then
-                check_hls_delivery "$YOUTUBE_CHANNEL_ID"
-                local hls_rc=$?
-                case $hls_rc in
-                    0)
-                        log "Lv2 YouTube: live + HLS delivering ✅ (live_status=$live_status)"
-                        clear_was_live_recovery
-                        return 0
-                        ;;
-                    1)
-                        LV2_DETAILS="${LV2_DETAILS}YouTube: ❌ ゴースト配信（is_live だが映像未配信）/ "
-                        log "Lv2 YouTube: ghost streaming ❌ (is_live but HLS not delivering)"
-                        return 1
-                        ;;
-                    2)
-                        log "Lv2 YouTube: is_live, HLS check inconclusive → OK"
-                        clear_was_live_recovery
-                        return 0
-                        ;;
-                esac
-            else
-                log "Lv2 YouTube: stream is live ✅ (live_status=$live_status)"
-                clear_was_live_recovery
-                return 0
-            fi
-            ;;
-        was_live|post_live)
-            # ライブ終了: YouTube はデータを受け付けるが配信しない
-            LV2_DETAILS="${LV2_DETAILS}YouTube: ❌ ライブ終了 (live_status=${live_status}) / "
-            log "Lv2 YouTube: live event ended (${live_status}) ❌"
-            return 1
-            ;;
-        *)
-            # 判定不能だがアクセスはできた
-            log "Lv2 YouTube: accessible but live_status unclear (${live_status}) ✅"
-            return 0
-            ;;
-    esac
-}
-
 check_kick() {
     local url="$1"
     if [ -z "$url" ]; then return 0; fi
@@ -479,54 +516,46 @@ check_kick() {
     else
         local reason
         reason=$(echo "$output" | grep -i "ERROR\|not live\|offline" | head -1 | cut -c1-80)
-        if echo "$output" | grep -qi "HTTP Error 403\|Forbidden"; then
-            LV2_INCONCLUSIVE_DETAILS="${LV2_INCONCLUSIVE_DETAILS}Kick: ⚠️ 外形監視が403で失敗 (${reason:-取得失敗}) / "
-            log "Lv2 Kick: probe blocked/inconclusive ⚠️ ($reason)"
-            return 2
+        # Kick 側が配信なしと答え、手元でも Kick への接続（443）だけが切れているときに限り停止とみなす
+        if echo "$output" | grep -qiE "not currently live|not live|offline" \
+            && [[ "$RTMP" == *"port 1935"* && "$RTMP" != *"port 443"* ]]; then
+            LV2_DETAILS="${LV2_DETAILS}Kick: ❌ ${reason:-取得失敗}・接続なし / "
+            log "Lv2 Kick: offline ❌ ($reason)"
+            return 1
         fi
-        LV2_DETAILS="${LV2_DETAILS}Kick: ❌ ${reason:-取得失敗} / "
-        log "Lv2 Kick: NOT reachable ❌ ($reason)"
-        return 1
+        LV2_INCONCLUSIVE_DETAILS="${LV2_INCONCLUSIVE_DETAILS}Kick: ⚠️ ${reason:-取得失敗} / "
+        log "Lv2 Kick: inconclusive ⚠️ ($reason)"
+        return 2
     fi
 }
 
+RTMP="$(rtmp_status)"
+YT_OFFLINE=0
+
 if [ -n "${YOUTUBE_WATCH_URL:-}" ] || [ -n "${YOUTUBE_CHANNEL_ID:-}" ]; then
-    if in_was_live_recovery; then
-        # was_live recovery モード中: WATCH_URL はスキップするがチャンネル /live で確認
-        log "Lv2 YouTube: WATCH_URL skipped (was_live recovery mode)"
-        if [ -n "${YOUTUBE_CHANNEL_ID:-}" ]; then
-            check_youtube_channel_live "$YOUTUBE_CHANNEL_ID"
-            case $? in
-                0) ;; # ライブ確認 → was_live_recovery 自動クリア済み
-                1) LV2_FAIL=$((LV2_FAIL + 1)) ;;
-                2) LV2_INCONCLUSIVE=$((LV2_INCONCLUSIVE + 1)) ;;
-            esac
-        else
-            LV2_INCONCLUSIVE=$((LV2_INCONCLUSIVE + 1))
-            LV2_INCONCLUSIVE_DETAILS="${LV2_INCONCLUSIVE_DETAILS}YouTube: ⚠️ was_live recovery中 + CHANNEL_ID未設定 / "
-        fi
-    else
-        check_youtube "$YOUTUBE_WATCH_URL"
-        yt_rc=$?
-        case $yt_rc in
-            0) ;; # OK
-            1)
-                # WATCH_URL でライブ終了検知 → チャンネル /live でフォールバック
-                if [ -n "${YOUTUBE_CHANNEL_ID:-}" ]; then
-                    log "Lv2 YouTube: WATCH_URL failed, trying channel /live fallback..."
-                    check_youtube_channel_live "$YOUTUBE_CHANNEL_ID"
-                    case $? in
-                        0) ;; # チャンネルでライブ確認 → OK
-                        1) LV2_FAIL=$((LV2_FAIL + 1)) ;;
-                        2) LV2_FAIL=$((LV2_FAIL + 1)) ;; # WATCH_URLが失敗+チャンネルが不明確→失敗扱い
-                    esac
-                else
-                    LV2_FAIL=$((LV2_FAIL + 1))
-                fi
-                ;;
-            2) LV2_INCONCLUSIVE=$((LV2_INCONCLUSIVE + 1)) ;;
-        esac
+    own_frame_state
+    if [ "$FRAME_STATE" = "offline" ] && in_was_live_recovery; then
+        # 直前に作り直したが新しい枠を作れなかった。すぐ繰り返しても直らない
+        FRAME_STATE=unknown
+        FRAME_WHY="${FRAME_WHY} / 作り直した直後のため様子見"
     fi
+    case "$FRAME_STATE" in
+        live)
+            log "Lv2 YouTube: live ✅ (${FRAME_WHY})"
+            clear_was_live_recovery
+            ;;
+        offline)
+            log "Lv2 YouTube: offline ❌ (${FRAME_WHY})"
+            YT_OFFLINE=1
+            LV2_FAIL=$((LV2_FAIL + 1))
+            LV2_DETAILS="${LV2_DETAILS}YouTube: ❌ ${FRAME_WHY} / "
+            ;;
+        *)
+            log "Lv2 YouTube: unknown ⚠️ (${FRAME_WHY})"
+            LV2_INCONCLUSIVE=$((LV2_INCONCLUSIVE + 1))
+            LV2_INCONCLUSIVE_DETAILS="${LV2_INCONCLUSIVE_DETAILS}YouTube: ⚠️ ${FRAME_WHY} / "
+            ;;
+    esac
 fi
 if [ -n "${KICK_CHANNEL_URL:-}" ]; then
     check_kick "$KICK_CHANNEL_URL"
@@ -536,41 +565,35 @@ if [ -n "${KICK_CHANNEL_URL:-}" ]; then
     esac
 fi
 
-RTMP="$(rtmp_status)"
-
-if [ "$LV2_FAIL" -eq 0 ] && [ "$LV2_INCONCLUSIVE" -gt 0 ] && [ "$RTMP" != "なし" ]; then
-    log "Lv2 checks inconclusive, but RTMP is connected (${RTMP}). Treating as monitoring issue, not delivery failure."
+# 不明: 作り直さない。3サイクル続いたら警告し、以後は6時間に1回
+if [ "$LV2_FAIL" -eq 0 ] && [ "$LV2_INCONCLUSIVE" -gt 0 ]; then
     reset_fail "$LV2_FAIL_STATE"
-    if should_notify_inconclusive; then
-        notify "ℹ️ **NICTIA Radio ${CHANNEL}**: 配信停止ではなく、外形監視の判定が不確実です
+    UNKNOWN_COUNT=$(( $(get_fail_count "$LV2_UNKNOWN_STATE") + 1 ))
+    set_fail_count "$LV2_UNKNOWN_STATE" "$UNKNOWN_COUNT"
+    log "Lv2 unknown count: ${UNKNOWN_COUNT} (RTMP: ${RTMP}). Not restarting."
+    if [ "$UNKNOWN_COUNT" -ge 3 ] && should_notify_inconclusive; then
+        UNKNOWN_WHAT="配信中かどうか"
+        UNKNOWN_HINT="視聴ページで配信を確認し、枠が変わっていれば YOUTUBE_WATCH_URL を直してください"
+        if [ "${FRAME_STATE:-}" != "unknown" ]; then
+            # YouTube は配信中か対象外で、分からないのは Kick だけ
+            UNKNOWN_WHAT="Kick の配信状態"
+            UNKNOWN_HINT="Kick の配信ページを確認してください"
+            [ "${FRAME_STATE:-}" = "live" ] && UNKNOWN_HINT="${UNKNOWN_HINT}（YouTube は配信中）"
+        fi
+        notify "⚠️ **NICTIA Radio ${CHANNEL}**: ${UNKNOWN_WHAT}を${UNKNOWN_COUNT}回続けて確認できません（作り直しはしていません）
 📋 検知内容: ${LV2_INCONCLUSIVE_DETAILS}
 🔌 RTMP接続: ${RTMP}
-💡 現在の stream key で ingest 接続は成立しています。YOUTUBE_WATCH_URL の更新、または Kick 側の 403 回避が必要です"
+💡 ${UNKNOWN_HINT}"
         set_inconclusive_marker
     fi
     exit 0
 fi
 
 if [ "$LV2_FAIL" -gt 0 ]; then
+    reset_fail "$LV2_UNKNOWN_STATE"
     FAIL_COUNT=$(get_fail_count "$LV2_FAIL_STATE")
     FAIL_COUNT=$((FAIL_COUNT + 1))
     set_fail_count "$LV2_FAIL_STATE" "$FAIL_COUNT"
-
-    if [ "$FAIL_COUNT" -lt 3 ]; then
-        # 初回のみ通知、2回目はサイレント
-        if [ "$FAIL_COUNT" -eq 1 ]; then
-            notify "👁️ **NICTIA Radio ${CHANNEL}**: 視聴者側チェックで異常を検知（様子見中）
-📋 検知内容: ${LV2_DETAILS}
-🔌 RTMP接続: ${RTMP}
-⏳ 3サイクル連続（約15分）で異常なら再起動します"
-        else
-            log "Lv2 fail count: $FAIL_COUNT/3 (waiting)"
-        fi
-        exit 0
-    fi
-
-    # 3サイクル連続失敗 → コンテナ再作成（ただし上限あり）
-    FRAME=$(last_frame)
 
     # Lv2再起動カウンタを確認（無限再起動ループ防止）
     LV2_RESTART_TS=0
@@ -586,9 +609,26 @@ if [ "$LV2_FAIL" -gt 0 ]; then
         fi
     fi
 
+    if [ "$FAIL_COUNT" -lt 3 ]; then
+        # 初回のみ通知、2回目はサイレント。上限到達中は再起動しないので、初回も通知しない
+        if [ "$FAIL_COUNT" -eq 1 ] && [ "$LV2_RESTARTS" -lt "$LV2_MAX_RESTARTS" ]; then
+            notify "👁️ **NICTIA Radio ${CHANNEL}**: 視聴者側チェックで異常を検知（様子見中）
+📋 検知内容: ${LV2_DETAILS}
+🔌 RTMP接続: ${RTMP}
+⏳ 3サイクル連続（約15分）で異常なら再起動します"
+        else
+            log "Lv2 fail count: $FAIL_COUNT/3 (waiting)"
+        fi
+        exit 0
+    fi
+
+    # 3サイクル連続失敗 → コンテナ再作成（ただし上限あり）
+    FRAME=$(last_frame)
+
     if [ "$LV2_RESTARTS" -ge "$LV2_MAX_RESTARTS" ]; then
-        # 再起動上限到達 → 通知のみ（再起動しない）
-        notify "🔇 **NICTIA Radio ${CHANNEL}**: 視聴者側から到達不可が継続中（再起動上限${LV2_MAX_RESTARTS}回/日に到達済み）
+        # 再起動上限到達 → 通知のみ（再起動しない）。通知は6時間に1回
+        log "Lv2 restart limit reached (${LV2_RESTARTS}/${LV2_MAX_RESTARTS}): ${LV2_DETAILS}"
+        notify_due "$CAP_NOTIFIED_FILE" 21600 && notify "🔇 **NICTIA Radio ${CHANNEL}**: 視聴者側から到達不可が継続中（再起動上限${LV2_MAX_RESTARTS}回/日に到達済み）
 📋 検知内容: ${LV2_DETAILS}
 🔌 RTMP接続: ${RTMP}
 🎞️ 最終フレーム: ${FRAME}
@@ -596,33 +636,41 @@ if [ "$LV2_FAIL" -gt 0 ]; then
         reset_fail "$LV2_FAIL_STATE"
     else
         # コンテナ再作成実行
-        # was_live が原因の場合、復旧後に旧 URL で再度検知しないようマーカーを設定
-        if echo "$LV2_DETAILS" | grep -q "ライブ終了"; then
-            mark_was_live_recovery
-        fi
+        # 成否にかかわらず1日の上限に数える。途中で落ちても数え漏れないよう、先に記録する
+        COUNT_BEFORE=$(cat "$LV2_RESTART_COUNT_FILE" 2>/dev/null)
+        LV2_RESTARTS=$((LV2_RESTARTS + 1))
+        printf '%s\n%s\n' "$(date +%s)" "$LV2_RESTARTS" > "$LV2_RESTART_COUNT_FILE"
 
-        notify "🚨 **NICTIA Radio ${CHANNEL}**: 視聴者側から3サイクル連続で到達不可 → コンテナ再作成します（${LV2_RESTARTS}/${LV2_MAX_RESTARTS}回目の枠を使用）
+        notify "🚨 **NICTIA Radio ${CHANNEL}**: 視聴者側から3サイクル連続で到達不可 → コンテナ再作成します（24時間で${LV2_RESTARTS}/${LV2_MAX_RESTARTS}回目）
 📋 検知内容: ${LV2_DETAILS}
 🔌 RTMP接続: ${RTMP}
 🎞️ 最終フレーム: ${FRAME}
 ⚙️ 対応: docker compose rm -sf / up -d $COMPOSE_SERVICE"
-        do_restart "viewer-side unreachable"
+        # YouTube が原因のときは、直前にもう一度見て配信なしのままの場合だけ作り直す
+        RESTART_MODE=""
+        [ "$YT_OFFLINE" -eq 1 ] && RESTART_MODE="if-dead"
+        do_restart "viewer-side unreachable" "$RESTART_MODE"
         restart_rc=$?
         reset_fail "$LV2_FAIL_STATE"
         clear_inconclusive_marker
 
-        if [ $restart_rc -eq 0 ]; then
-            # Post-restartでYouTube Go Live確認済み → 再起動枠を消費しない
-            log "Restart succeeded with YouTube Go Live confirmed. Not counting toward daily limit."
+        if [ $restart_rc -eq 2 ]; then
+            # 何も触っていないので、数えた分を戻す
+            if [ -n "$COUNT_BEFORE" ]; then
+                printf '%s\n' "$COUNT_BEFORE" > "$LV2_RESTART_COUNT_FILE"
+            else
+                rm -f "$LV2_RESTART_COUNT_FILE"
+            fi
+            notify "ℹ️ **NICTIA Radio ${CHANNEL}**: 直前の確認で配信なしと言い切れなくなったため、作り直しを中止しました（${FRAME_WHY}）"
         else
-            # YouTube Go Live未確認 → 再起動枠を消費
-            LV2_RESTARTS=$((LV2_RESTARTS + 1))
-            printf '%s\n%s\n' "$(date +%s)" "$LV2_RESTARTS" > "$LV2_RESTART_COUNT_FILE"
-            log "Restart done but YouTube Go Live not confirmed. Restart count: ${LV2_RESTARTS}/${LV2_MAX_RESTARTS}"
+            [ $restart_rc -eq 1 ] && mark_was_live_recovery
+            log "Restart done (rc=${restart_rc}). Restart count: ${LV2_RESTARTS}/${LV2_MAX_RESTARTS}"
         fi
     fi
 else
     # Lv2 OK → カウンタリセット
     reset_fail "$LV2_FAIL_STATE"
+    reset_fail "$LV2_UNKNOWN_STATE"
     clear_inconclusive_marker
+    rm -f "$CAP_NOTIFIED_FILE"
 fi
