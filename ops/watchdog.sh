@@ -365,15 +365,16 @@ check_hls_delivery() {
 
 # 今の枠が配信していないとき、同じ stream key の新しい枠があるかを調べる。
 # 書き換えるのは API で自分の枠と確定できたときだけ。
-# returns: 0=自分の新しい枠に切り替えた, 1=配信なし, 2=別の配信があり、自分のものか分からない
+# returns: 0=自分の新しい枠に切り替えた, 1=配信なし, 2=判断できない
+#   （別の配信があり自分のものか分からない、または API は自分の枠を配信中と返している）
 resolve_offline_frame() {
-    local own_id out ids id other
+    local own_id out ids id other own_active=0 own_page_why="$PAGE_WHY"
     own_id=$(watch_id "$YOUTUBE_WATCH_URL")
     if [ -x "$YT_VENV_PYTHON" ] && [ -f "$YT_BOUND_PY" ] \
         && out=$(timeout 60 "$YT_VENV_PYTHON" "$YT_BOUND_PY" --channel "${CHANNEL^^}" --env-file "$ENV_FILE" 2>/dev/null); then
         ids=$(printf '%s\n' "$out" | sed -nE 's/^BOUND_ID=([A-Za-z0-9_-]{11})$/\1/p')
         for id in $ids; do
-            [ "$id" = "$own_id" ] && continue
+            if [ "$id" = "$own_id" ]; then own_active=1; continue; fi
             page_state "$id"
             if [ "$PAGE_STATE" = "live" ]; then
                 YOUTUBE_WATCH_URL="https://youtube.com/live/${id}"
@@ -386,6 +387,16 @@ resolve_offline_frame() {
                 return 2
             fi
         done
+        # API では配信中なのに「終了」「枠が無い」と見えるなら、見る側の誤りかもしれない。枠を終わらせない。
+        # 映像が来ていないだけの枠（ゴースト配信）は API でも配信中のままなので、これまでどおり作り直す
+        if [ "$own_active" -eq 1 ] && [[ "$YTDLP_WHY" != "ゴースト配信"* ]]; then
+            case "$own_page_why" in
+                "ライブ終了"*|"枠が無い"*)
+                    FRAME_WHY="${FRAME_WHY} / API では自分の枠が配信中"
+                    return 2
+                    ;;
+            esac
+        fi
         return 1
     fi
     # API で確かめられない。チャンネルに別の配信があれば、それが自分の枠かもしれない
@@ -557,10 +568,18 @@ if [ "$LV2_FAIL" -eq 0 ] && [ "$LV2_INCONCLUSIVE" -gt 0 ]; then
     set_fail_count "$LV2_UNKNOWN_STATE" "$UNKNOWN_COUNT"
     log "Lv2 unknown count: ${UNKNOWN_COUNT} (RTMP: ${RTMP}). Not restarting."
     if [ "$UNKNOWN_COUNT" -ge 3 ] && should_notify_inconclusive; then
-        notify "⚠️ **NICTIA Radio ${CHANNEL}**: 配信中かどうかを${UNKNOWN_COUNT}回続けて確認できません（作り直しはしていません）
+        UNKNOWN_WHAT="配信中かどうか"
+        UNKNOWN_HINT="視聴ページで配信を確認し、枠が変わっていれば YOUTUBE_WATCH_URL を直してください"
+        if [ "${FRAME_STATE:-}" != "unknown" ]; then
+            # YouTube は配信中か対象外で、分からないのは Kick だけ
+            UNKNOWN_WHAT="Kick の配信状態"
+            UNKNOWN_HINT="Kick の配信ページを確認してください"
+            [ "${FRAME_STATE:-}" = "live" ] && UNKNOWN_HINT="${UNKNOWN_HINT}（YouTube は配信中）"
+        fi
+        notify "⚠️ **NICTIA Radio ${CHANNEL}**: ${UNKNOWN_WHAT}を${UNKNOWN_COUNT}回続けて確認できません（作り直しはしていません）
 📋 検知内容: ${LV2_INCONCLUSIVE_DETAILS}
 🔌 RTMP接続: ${RTMP}
-💡 視聴ページで配信を確認し、枠が変わっていれば YOUTUBE_WATCH_URL を直してください"
+💡 ${UNKNOWN_HINT}"
         set_inconclusive_marker
     fi
     exit 0
@@ -571,22 +590,6 @@ if [ "$LV2_FAIL" -gt 0 ]; then
     FAIL_COUNT=$(get_fail_count "$LV2_FAIL_STATE")
     FAIL_COUNT=$((FAIL_COUNT + 1))
     set_fail_count "$LV2_FAIL_STATE" "$FAIL_COUNT"
-
-    if [ "$FAIL_COUNT" -lt 3 ]; then
-        # 初回のみ通知、2回目はサイレント
-        if [ "$FAIL_COUNT" -eq 1 ]; then
-            notify "👁️ **NICTIA Radio ${CHANNEL}**: 視聴者側チェックで異常を検知（様子見中）
-📋 検知内容: ${LV2_DETAILS}
-🔌 RTMP接続: ${RTMP}
-⏳ 3サイクル連続（約15分）で異常なら再起動します"
-        else
-            log "Lv2 fail count: $FAIL_COUNT/3 (waiting)"
-        fi
-        exit 0
-    fi
-
-    # 3サイクル連続失敗 → コンテナ再作成（ただし上限あり）
-    FRAME=$(last_frame)
 
     # Lv2再起動カウンタを確認（無限再起動ループ防止）
     LV2_RESTART_TS=0
@@ -601,6 +604,22 @@ if [ "$LV2_FAIL" -gt 0 ]; then
             LV2_RESTART_TS=$NOW_TS
         fi
     fi
+
+    if [ "$FAIL_COUNT" -lt 3 ]; then
+        # 初回のみ通知、2回目はサイレント。上限到達中は再起動しないので、初回も通知しない
+        if [ "$FAIL_COUNT" -eq 1 ] && [ "$LV2_RESTARTS" -lt "$LV2_MAX_RESTARTS" ]; then
+            notify "👁️ **NICTIA Radio ${CHANNEL}**: 視聴者側チェックで異常を検知（様子見中）
+📋 検知内容: ${LV2_DETAILS}
+🔌 RTMP接続: ${RTMP}
+⏳ 3サイクル連続（約15分）で異常なら再起動します"
+        else
+            log "Lv2 fail count: $FAIL_COUNT/3 (waiting)"
+        fi
+        exit 0
+    fi
+
+    # 3サイクル連続失敗 → コンテナ再作成（ただし上限あり）
+    FRAME=$(last_frame)
 
     if [ "$LV2_RESTARTS" -ge "$LV2_MAX_RESTARTS" ]; then
         # 再起動上限到達 → 通知のみ（再起動しない）。通知は6時間に1回

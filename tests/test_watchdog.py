@@ -41,6 +41,8 @@ def page(video_id=OWN, *, live=True, channel=CHANNEL_ID, status="OK", reason=Non
     return f"<script>var ytInitialPlayerResponse = {json.dumps(data)};var x = {{}};</script>"
 
 
+# 終了済みの枠の実ページ（2026-12-22 に取得した形）。status は OK ではなく UNPLAYABLE になる
+ENDED_PAGE = page(live=False, status="UNPLAYABLE", reason="This live stream recording is not available.")
 BOT_PAGE = page(status="LOGIN_REQUIRED", reason="Sign in to confirm you’re not a bot", details=False)
 
 
@@ -55,6 +57,7 @@ class WatchPageTests(unittest.TestCase):
     def test_offline(self):
         self.assertEqual(self.state(page(live=False)), "offline")
         self.assertEqual(self.state(page(live=False, status="LIVE_STREAM_OFFLINE")), "offline")
+        self.assertEqual(classify(ENDED_PAGE, OWN, CHANNEL_ID), ("offline", "ライブ終了"))
         self.assertEqual(
             self.state(page(status="ERROR", reason="This video is unavailable", details=False)), "offline")
 
@@ -67,6 +70,9 @@ class WatchPageTests(unittest.TestCase):
             "別の動画": page(CH3),
             "別のチャンネル": page(channel="UCother"),
             "終了時刻が無い": page(live=False, ended=False),
+            "再生できないが終了時刻が無い": page(live=False, ended=False, status="UNPLAYABLE"),
+            "終了済みの別の動画": page(CH3, live=False, status="UNPLAYABLE"),
+            "終了済みの別のチャンネル": page(channel="UCother", live=False, status="UNPLAYABLE"),
         }.items():
             with self.subTest(name):
                 self.assertEqual(self.state(html), "unknown")
@@ -282,6 +288,12 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual((self.rebuilds(), len(self.calls("yt_go_live"))), (1, 1))
         self.assertEqual(self.cap()[1], "1")
 
+    def test_ended_frame_with_unplayable_page_is_renewed(self):
+        self.put(ytdlp=ENDED.format(id=OWN), **{
+            f"page_{OWN}": ENDED_PAGE, "yt_go_live.py": f"WATCH_URL=https://youtube.com/live/{NEW}"})
+        self.run_watchdog(3)
+        self.assertEqual((self.rebuilds(), len(self.calls("yt_go_live"))), (1, 1))
+
     def test_ghost_broadcast_counts_as_offline_only_with_page(self):
         self.put(hls="ERROR: This live event will begin in a few moments.")
         self.run_watchdog(3)
@@ -312,6 +324,26 @@ class WatchdogTests(unittest.TestCase):
         cap.write_text(f"{int(time.time()) - 86401}\n6\n")
         self.run_watchdog(3)
         self.assertEqual((self.rebuilds(), self.cap()[1]), (2, "1"))
+
+    def test_capped_station_does_not_announce_restarts(self):
+        self.offline()
+        (self.ops / ".watchdog-lv2-restarts-ch1").write_text(f"{int(time.time()) - 3600}\n6\n")
+        self.run_watchdog(12)
+        alerts = self.calls("alert")
+        self.assertEqual((self.rebuilds(), len(alerts)), (0, 1))
+        self.assertIn("上限6回/日に到達済み", alerts[0])
+        self.assertNotIn("再起動します", alerts[0])
+
+    def test_first_failure_is_announced_below_cap(self):
+        self.offline()
+        cap = self.ops / ".watchdog-lv2-restarts-ch1"
+        for age, count in ((3600, 5), (86401, 6)):
+            with self.subTest(age=age, count=count):
+                (self.state_dir / "calls").unlink(missing_ok=True)
+                (self.ops / ".watchdog-fail-lv2-ch1").unlink(missing_ok=True)
+                cap.write_text(f"{int(time.time()) - age}\n{count}\n")
+                self.run_watchdog()
+                self.assertIn("異常なら再起動します", self.calls("alert")[0])
 
     def test_rebuild_is_cancelled_if_frame_is_back(self):
         gone = ENDED.format(id=OWN)
@@ -355,6 +387,44 @@ class WatchdogTests(unittest.TestCase):
         self.run_watchdog(2)
         self.assertEqual((self.rebuilds(), len(self.calls("yt_go_live"))), (1, 1))
 
+    # ── API が自分の枠を配信中と返すとき ──
+
+    def test_frame_active_on_api_is_not_ended(self):
+        gone = page(status="ERROR", reason="This video is unavailable", details=False)
+        for name, html in {"ライブ終了": ENDED_PAGE, "枠が無い": gone}.items():
+            with self.subTest(name):
+                (self.state_dir / "calls").unlink(missing_ok=True)
+                (self.ops / ".watchdog-lv2-inconclusive-ch1").unlink(missing_ok=True)
+                self.put(ytdlp=ENDED.format(id=OWN), logs="active", **{
+                    f"page_{OWN}": html, "yt_bound_broadcast.py": f"BOUND_ID={OWN}"})
+                self.run_watchdog(4)
+                self.assertEqual((self.rebuilds(), self.calls("yt_go_live"), self.cap()), (0, [], []))
+                self.assertIn("API では自分の枠が配信中", self.calls("alert")[-1])
+                # ffmpeg が止まったときも、枠は残してコンテナだけ作り直す
+                self.put(logs="stale")
+                self.run_watchdog(2)
+                self.assertEqual((self.rebuilds(), self.calls("yt_go_live")), (1, []))
+
+    def test_ghost_frame_active_on_api_is_still_renewed(self):
+        no_video = page(live=False, ended=False, status="LIVE_STREAM_OFFLINE")
+        begin = "ERROR: This live event will begin in a few moments."
+        for name, values in {
+            "映像が来ていない": {"ytdlp": begin, f"page_{OWN}": no_video},
+            "ゴースト配信": {"ytdlp": ytdlp_json(), "hls": begin, f"page_{OWN}": page(live=False)},
+        }.items():
+            with self.subTest(name):
+                (self.state_dir / "calls").unlink(missing_ok=True)
+                self.put(**values, **{"yt_bound_broadcast.py": f"BOUND_ID={OWN}",
+                                      "yt_go_live.py": f"WATCH_URL=https://youtube.com/live/{NEW}"})
+                self.run_watchdog(3)
+                self.assertEqual((self.rebuilds(), len(self.calls("yt_go_live"))), (1, 1))
+
+    def test_new_live_frame_wins_over_ended_frame_still_active_on_api(self):
+        self.offline()
+        self.put(**{"yt_bound_broadcast.py": f"BOUND_ID={OWN}\nBOUND_ID={NEW}", f"page_{NEW}": page(NEW)})
+        self.run_watchdog()
+        self.assertIn(f"YOUTUBE_WATCH_URL=https://youtube.com/live/{NEW}\n", self.env.read_text())
+
     # ── 監視先の取り違え ──
 
     def test_other_broadcast_on_channel_is_never_adopted(self):
@@ -390,6 +460,21 @@ class WatchdogTests(unittest.TestCase):
         self.put(kick="ERROR: HTTP Error 403: Forbidden")
         self.run_watchdog(4)
         self.assertEqual(self.rebuilds(), 0)
+
+    def test_kick_only_unknown_warning_is_about_kick(self):
+        self.set_env("KICK_CHANNEL_URL=https://kick.com/x")
+        self.put(kick="ERROR: HTTP Error 403: Forbidden")
+        self.run_watchdog(3)
+        alert, = self.calls("alert")
+        self.assertIn("Kick の配信状態を3回続けて確認できません", alert)
+        self.assertIn("YouTube は配信中", alert)
+        self.assertNotIn("YOUTUBE_WATCH_URL", alert)
+
+    def test_unknown_youtube_and_kick_keeps_youtube_advice(self):
+        self.set_env("KICK_CHANNEL_URL=https://kick.com/x")
+        self.put(kick="ERROR: HTTP Error 403: Forbidden", ytdlp="ERROR: x", **{f"page_{OWN}": ""})
+        self.run_watchdog(3)
+        self.assertIn("YOUTUBE_WATCH_URL", self.calls("alert")[0])
 
     def test_kick_down_keeps_youtube_frame(self):
         self.set_env("KICK_CHANNEL_URL=https://kick.com/x")

@@ -48,14 +48,15 @@ def classify(html, video_id, channel_id=""):
         return "unknown", "視聴ページが別の動画を返した"
     if channel_id and details.get("channelId") != channel_id:
         return "unknown", "視聴ページのチャンネルが一致しない"
+    # 終了した枠の status は OK とは限らない（録画が無いと UNPLAYABLE）ので、status より先に見る
+    if broadcast.get("isLiveNow") is False and broadcast.get("endTimestamp"):
+        return "offline", "ライブ終了"
     if status == "LIVE_STREAM_OFFLINE":
         return "offline", f"映像が来ていない ({reason})"
     if status != "OK":
         return "unknown", f"視聴ページで確認できない ({status}: {reason})"
     if broadcast.get("isLiveNow") is True:
         return "live", "視聴ページで配信中"
-    if broadcast.get("isLiveNow") is False and broadcast.get("endTimestamp"):
-        return "offline", "ライブ終了"
     return "unknown", "視聴ページに配信状態が無い"
 
 
