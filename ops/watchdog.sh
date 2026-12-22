@@ -158,6 +158,10 @@ do_restart() {
             notify "✅ **NICTIA Radio ${CHANNEL}**: YouTube Data API で broadcast 作成
 📋 WATCH_URL: ${api_url:-不明}
 ⚡ enableAutoStart=True / 公開設定済み — RTMP active 後に自動 Go Live"
+            if echo "$api_output" | grep -q '^SYNTHETIC_MEDIA=failed'; then
+                notify "⚠️ **NICTIA Radio ${CHANNEL}**: 新しい配信枠に AI 開示を設定できませんでした（配信は継続）
+📋 YouTube Studio で「改変または合成されたコンテンツ」を「はい」にしてください: ${api_url:-不明}"
+            fi
             clear_was_live_recovery
             return 0
         fi
