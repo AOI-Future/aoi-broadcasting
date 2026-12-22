@@ -1,0 +1,15 @@
+# 失敗時だけ OnFailure= から呼ばれる。%i は失敗した unit 名（.service なし）。
+# 送信先は orca-fleet の既存ラッパーに任せ、ここには認証も URL も置かない。
+# 本文は「unit 名・終了コード・時刻」だけ。ログの中身は送らない。
+[Unit]
+Description=Notify Discord that %i failed
+
+[Service]
+Type=oneshot
+User=shugo
+Group=shugo
+Environment=TZ=Asia/Tokyo
+TimeoutStartSec=60
+NoNewPrivileges=yes
+# ラッパーは子の終了コードを通知文に載せてそのまま返すので、先頭の "-" で無視する。
+ExecStart=-/home/shugo/ops/orca-fleet/bin/run-with-alert.sh %i /bin/sh -c 'echo "$${NOTE:-}$$(date "+%%F %%T JST")"; case "$${MONITOR_EXIT_STATUS:-}" in ""|*[!0-9]*) echo "exit=$${MONITOR_EXIT_STATUS:-unknown}"; exit 1;; esac; exit "$$MONITOR_EXIT_STATUS"'
