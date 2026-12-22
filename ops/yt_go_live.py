@@ -8,6 +8,7 @@ Usage:
 
 Exit codes:
     0  成功 (BROADCAST_ID と WATCH_URL を stdout 末尾に出力)
+       AI 開示だけ失敗したときも 0。SYNTHETIC_MEDIA=failed と WARNING を出力する
     1  認証エラー / API エラー
     2  liveStream が見つからない
 
@@ -295,6 +296,52 @@ def bind_broadcast(youtube, broadcast_id: str, stream_id: str, dry_run: bool = F
     print("Bind successful.")
 
 
+# videos.update(part=status) で省略すると既定値へ戻る項目。読めないときは更新しない。
+# https://developers.google.com/youtube/v3/docs/videos/update
+STATUS_RESET_IF_OMITTED = ("embeddable", "publicStatsViewable", "license")
+STATUS_CARRY_OVER = ("privacyStatus", "selfDeclaredMadeForKids", *STATUS_RESET_IF_OMITTED)
+
+
+def disclose_synthetic_media(youtube, broadcast_id: str, dry_run: bool = False) -> str | None:
+    """新しい配信枠の AI 開示 (status.containsSyntheticMedia) を「はい」にする。
+
+    liveBroadcasts では設定できず、枠を作り直すたびに外れるため videos.update で付ける。
+    ほかの status は今の値を引き継ぐ。成功なら None、失敗なら理由を返す。
+    配信を止めないよう例外は送出しない。
+    videos.list はこの値を返さないので、成否は更新の応答で判断する。
+    """
+    if dry_run:
+        print(f"[DRY RUN] Would set containsSyntheticMedia=true on {broadcast_id}")
+        return None
+
+    try:
+        items = youtube.videos().list(part="status", id=broadcast_id).execute().get("items", [])
+        if not items:
+            return "videos.list returned no video"
+        current = items[0].get("status", {})
+        missing = [k for k in ("privacyStatus", *STATUS_RESET_IF_OMITTED) if k not in current]
+        if missing:
+            return f"videos.list did not return {', '.join(missing)}; update skipped"
+
+        status = {k: current[k] for k in STATUS_CARRY_OVER if k in current}
+        response = youtube.videos().update(
+            part="status",
+            body={"id": broadcast_id, "status": {**status, "containsSyntheticMedia": True}},
+        ).execute()
+
+        updated = response.get("status", {})
+        if updated.get("containsSyntheticMedia") is not True:
+            return "videos.update response did not confirm containsSyntheticMedia=true"
+        changed = [k for k, v in status.items() if k in updated and updated[k] != v]
+        if changed:
+            return f"disclosure set, but other status fields changed: {', '.join(changed)}"
+    except Exception as e:  # 開示の失敗で配信の再開を止めない
+        return " ".join(f"{type(e).__name__}: {e}".split())[:300]
+
+    print("AI disclosure set: containsSyntheticMedia=true")
+    return None
+
+
 # ---------------------------------------------------------------------------
 # .env update
 # ---------------------------------------------------------------------------
@@ -420,6 +467,9 @@ def main() -> None:
         print(f"ERROR binding broadcast: {e}")
         sys.exit(1)
 
+    # AI 開示（失敗しても配信は続ける）
+    disclosure_error = disclose_synthetic_media(youtube, broadcast_id, dry_run=args.dry_run)
+
     # stream active 待機（オプション）
     if args.wait_stream and not args.dry_run:
         active = wait_for_stream_active(youtube, stream_id)
@@ -435,7 +485,12 @@ def main() -> None:
     print(f"Broadcast ID: {broadcast_id}")
     print(f"Watch URL:    {watch_url}")
     print()
+    # watchdog.sh は末尾 10 行だけをログに残すので、警告はここで出す
+    if disclosure_error:
+        print(f"WARNING: AI disclosure failed: {disclosure_error}")
     # watchdog.sh がパース用に読む機械可読行
+    if not args.dry_run:
+        print(f"SYNTHETIC_MEDIA={'failed' if disclosure_error else 'true'}")
     print(f"BROADCAST_ID={broadcast_id}")
     print(f"WATCH_URL={watch_url}")
 
