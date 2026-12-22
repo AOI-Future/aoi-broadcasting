@@ -44,6 +44,10 @@ ch{N}_week_YYYYWww_compressed.mp4
 - 60 到達までは超過 prune なし。到達後は上限超過分のみ古い順
 - 日次ドリップは 12 月オフ
 
+## 2027年1月以降
+
+正本: [`ops/rotation/PLAN-2027-01.md`](../rotation/PLAN-2027-01.md)。CH1 はローカル（ACE）の合格曲を先に入れ、Suno は 7 に足りない分だけ作る。CH2 は Suno 7 のまま。
+
 ## マニフェスト例
 
 ```json

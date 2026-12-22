@@ -1,6 +1,6 @@
 # AOI Broadcasting 自動運用
 
-最終更新: 2026-11-27
+最終更新: 2026-12-22
 
 既存の **suno_feed**（楽曲ドリップ）と **visual-rotation**（rot_*.mp4）を本番仕様に揃え、週次セーフティネットを足した仕組み。
 
@@ -16,6 +16,17 @@
 | `ops/automation/live_drift_check.sh` | 配信用フォルダの `git status --porcelain` が空でなければ Discord 通知（同じ内容は24時間に1回、きれいに戻ったら1回） | `aoi-live-drift-check.timer` 毎時 |
 
 週次 **+10 本バッチ**（Prompt Composer → MCP → `deploy_tracks`）は引き続き `ops/suno-v6/scripts/weekly_batch.sh` + Claude Code（Sonnet 5.5）。無人ドリップとは役割が違う。
+
+## 週次バッチ（orca-control）
+
+`aoi-weekly-batch.timer`（月曜 10:07 JST）→ `run_claude_task.sh weekly-batch`。日付は `weekly-batch-dates.txt` にある月曜だけ。
+
+- **曲数**: CH1 は「7 −（前の週の月曜 10:00 JST からバッチ開始までに CH1 に入った `ace_` の曲数）」。0 なら作らない。数えられなければ 7。CH2 は 7。数えるのは `ch1_topup.py` で、結果だけをプロンプトに渡す
+- **結果**: `logs/weekly-batch-*.log` に `CH1 週次結果: ローカル n曲・Suno n曲・不足 n曲` を1行残す
+- **一時フォルダ**: drop-in `10-claude-tmpdir.conf` で `/var/lib/orca-control/claude-tmp` に固定（`/tmp/claude-994` が root 所有になり 12/14 と 12/21 に起動できなかったため）
+- **失敗通知**: drop-in `20-notify-on-failure.conf` → `aoi-task-failure-notify@.service`。orca-fleet の `run-with-alert.sh` で、unit 名・終了コード・時刻だけを既存の Discord に送る
+- 確認（Claude は起動しない）: `run_claude_task.sh weekly-batch --dry-run`。予定日以外は skip と出る
+- unit の配置: `sudo bash ops/automation/systemd-orca/install-root.sh`
 
 ## インストール（VPS / shugo）
 
