@@ -119,52 +119,17 @@ At least one destination (YouTube or Kick) must be configured.
 
 `.env.ch2` に `RECORDED_LOOP_FILE` があるときだけ、曲と映像クリップの代わりに `<MUSIC_DIR>/recorded/` の動画1本を流す。映像も音も再エンコードせず（`-c copy`）、音量の処理もしない。CH1 は `.env.ch1` に書かない限り変わらない。
 
-### 収録の条件
+### 収録の条件と切り替え方
 
-H.264 + AAC。そのまま送るので、キーフレームの間隔も収録のものになる（YouTube Live の推奨は4秒以下）。置く前に確かめる。
-
-```bash
-ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,bit_rate -of compact rec.mp4
-# キーフレームの時刻（先頭60秒）。隣どうしの差が4秒を超えるなら、置く前に再エンコードする
-ffprobe -v error -select_streams v:0 -skip_frame nokey -read_intervals '%+60' -show_entries frame=pts_time -of csv=p=0 rec.mp4
-```
-
-間隔が長い場合（映像だけ再エンコード。24fps で2秒ごと、音はそのまま）:
+そのまま送るので、収録を今の配信仕様（H.264 High 3.1、1280x720、24fps、約1500kb/s、キーフレーム2秒以下、AAC LC 44.1kHz 2ch）に合わせておく。仕様の一覧、合わせるコマンド、配置の手順は [`ops/recorded-loop/README.md`](ops/recorded-loop/README.md)。
 
 ```bash
-ffmpeg -i rec.mp4 -c:v libx264 -preset slow -b:v 1500k -maxrate 2000k -bufsize 4000k \
-  -g 48 -keyint_min 48 -sc_threshold 0 -pix_fmt yuv420p -c:a copy -movflags +faststart rec-g48.mp4
+python3 ops/recorded-loop/check_recording.py rec.mp4   # 項目ごとに合否。全部合格なら終了コード 0
 ```
 
-### 切り替え方
-
-1. 収録を `/opt/suno-mcp/music_data/ch2/recorded/` に置く。コンテナは UID 10001 で読むので、フォルダは `755`、ファイルは `644` にする。`video/` には置かない（映像回転と `--replace-set` の対象になる）
-2. 下の「映像回転と replace-set を止める」を済ませる
-3. 初回だけ、配信用フォルダで新しい `main.py` を取り込み、CH2 のイメージを作る（流れている配信はまだ変わらない）
-
-   ```bash
-   cd ~/services/aoi-broadcasting
-   git pull --ff-only
-   docker compose build ch2
-   ```
-
-4. 配信には送らずに、コンテナの中で収録を試す。`F` はファイル名。1つ目は収録のパス、2つ目は `OK` が出ればよい。`None` やエラーが出たら、ここで止める
-
-   ```bash
-   F=nictia-livecoding.mp4
-   docker compose run --rm --no-deps -e RECORDED_LOOP_FILE="$F" ch2 \
-     python -c 'import main; print(main.recorded_loop_source())'
-   docker compose run --rm --no-deps ch2 \
-     ffmpeg -v warning -y -t 20 -i "/data/music/recorded/$F" \
-     -map 0:v:0 -map 0:a:0 -c copy -tag:v 7 -tag:a 10 \
-     -f tee '[f=flv]/tmp/a.flv|[f=flv]/tmp/b.flv' && echo OK
-   ```
-
-5. `.env.ch2` に `RECORDED_LOOP_FILE=<ファイル名>` を足す
-6. `docker compose up -d --no-deps --force-recreate ch2`（`restart` では `.env.ch2` を読み直さない）
-7. `docker logs aoi-broadcasting-ch2` に `Recorded loop: <ファイル名>` が出ることを確かめる
-
-流している収録は上書きしない。差し替えるときは別名で置き、手順4で試してから、設定を書き換えて手順6を行う。
+- 置き場所は `/opt/suno-mcp/music_data/ch2/recorded/`。コンテナは UID 10001 で読むので、フォルダは `755`、ファイルは `644`。`video/` には置かない（映像回転と `--replace-set` の対象になる）
+- 切り替えは、`.env.ch2` に `RECORDED_LOOP_FILE=<ファイル名>` を足して CH2 のコンテナを作り直す。初回だけ、その前に `git pull --ff-only` と `docker compose build ch2` が要る
+- 流している収録は上書きしない。差し替えるときは別名で置き、照合してから設定を書き換えて、コンテナを作り直す
 
 ### 戻し方
 
