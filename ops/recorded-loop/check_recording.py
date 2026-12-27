@@ -152,7 +152,10 @@ def evaluate(info: dict, video: dict, audio: dict, vs: PacketStats, aus: PacketS
 
     fmt = info.get("format", {})
     names = fmt.get("format_name", "")
-    row("コンテナ", "mp4", names, "mp4" in names.split(","))
+    # ffprobe gives MP4 and QuickTime the same format_name; the brand tells them apart.
+    brand = (fmt.get("tags") or {}).get("major_brand", "").strip()
+    row("コンテナ", "mp4", f"{names} ({brand or 'brand なし'})",
+        "mp4" in names.split(",") and brand not in ("", "qt"))
     exact("映像コーデック", video.get("codec_name"), "h264")
     exact("映像タグ", video.get("codec_tag_string"), "avc1")
     exact("profile", video.get("profile"), "High")
@@ -196,8 +199,9 @@ def evaluate(info: dict, video: dict, audio: dict, vs: PacketStats, aus: PacketS
         row("映像と音の終わりの差", "0.5秒 以下", f"{tail:.3f}秒", tail <= 0.5)
     row("尺", f"{MIN_DURATION}秒 以上", f"{vs.duration:.1f}秒", vs.duration >= MIN_DURATION)
     # A cut-off MP4 keeps its full index, so nb_frames counts packets it no longer has.
-    missing = sum(int(st.get("nb_frames") or 0) - got.count for st, got in ((video, vs), (audio, aus)))
-    row("ファイルの欠け", "0 パケット", f"{missing} パケット", missing == 0)
+    for item, st, got in (("映像の欠け", video, vs), ("音声の欠け", audio, aus)):
+        missing = int(st.get("nb_frames") or 0) - got.count
+        row(item, "0 パケット", f"{missing} パケット", missing == 0)
     return rows
 
 

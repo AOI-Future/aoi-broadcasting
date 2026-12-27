@@ -50,11 +50,12 @@ class SpecTests(unittest.TestCase):
     def setUpClass(cls):
         cls.vs, cls.aus = video_stats(), audio_stats()
 
-    def failures(self, video=None, audio=None, vs=None, aus=None, sps=None, fmt="mov,mp4,m4a"):
+    def failures(self, video=None, audio=None, vs=None, aus=None, sps=None, fmt="mov,mp4,m4a",
+                 brand="isom"):
         vs, aus = vs or self.vs, aus or self.aus
         v = {**VIDEO, "nb_frames": str(vs.count), **(video or {})}
         a = {**AUDIO, "nb_frames": str(aus.count), **(audio or {})}
-        rows = ck.evaluate({"format": {"format_name": fmt}}, v, a, vs, aus,
+        rows = ck.evaluate({"format": {"format_name": fmt, "tags": {"major_brand": brand}}}, v, a, vs, aus,
                            copy.copy(SPS) if sps is None else sps)
         return [r[0] for r in rows if not r[3]]
 
@@ -92,6 +93,8 @@ class SpecTests(unittest.TestCase):
             with self.subTest(item=item):
                 self.assertEqual(self.failures(audio=change), [item])
         self.assertEqual(self.failures(fmt="matroska,webm"), ["コンテナ"])
+        for brand in ("qt  ", ""):  # QuickTime, or an old .mov without a brand
+            self.assertEqual(self.failures(brand=brand), ["コンテナ"])
 
     def test_sps_limits(self):
         self.assertEqual(self.failures(sps={**SPS, "max_num_ref_frames": 6}), ["refs"])
@@ -118,7 +121,13 @@ class SpecTests(unittest.TestCase):
 
     def test_length_and_missing_packets(self):
         self.assertEqual(self.failures(vs=video_stats(500), aus=audio_stats(500)), ["尺"])
-        self.assertEqual(self.failures(video={"nb_frames": "99999"}), ["ファイルの欠け"])
+        self.assertEqual(self.failures(video={"nb_frames": "99999"}), ["映像の欠け"])
+        self.assertEqual(self.failures(audio={"nb_frames": "99999"}), ["音声の欠け"])
+        # Opposite differences must not cancel out.
+        self.assertEqual(
+            self.failures(video={"nb_frames": str(self.vs.count + 5)},
+                          audio={"nb_frames": str(self.aus.count - 5)}),
+            ["映像の欠け", "音声の欠け"])
 
     def test_peak_window_counts_one_second(self):
         st = ck.PacketStats(1 / 24)
@@ -190,7 +199,12 @@ class RealFileTests(unittest.TestCase):
         cut = self.dir / "cut.mp4"
         data = self.srgb.read_bytes()
         cut.write_bytes(data[: len(data) * 3 // 4])
-        self.assertIn("ファイルの欠け", self.failures(cut))
+        self.assertLessEqual({"映像の欠け", "音声の欠け"}, set(self.failures(cut)))
+
+    def test_quicktime_container(self):
+        mov = self.dir / "rec.mov"
+        self.ff("-i", str(self.srgb), "-c", "copy", str(mov))
+        self.assertIn("コンテナ", self.failures(mov))
 
     def test_exit_codes(self):
         script = ROOT / "ops" / "recorded-loop" / "check_recording.py"

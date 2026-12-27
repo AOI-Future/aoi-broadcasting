@@ -28,6 +28,8 @@
 
 対象: `livecode-90min-master-g48.mp4`（1,272,384,126 バイト、6186.6 秒）。値は MacBook Pro での実測の申告。
 
+**結果: 3-A で色のタグを直した `livecode-90min-ch2.mp4` は、照合の全項目に合格した**（MacBook Pro で実施。1,272,384,178 バイト、sha256 `d98540fa445701c84657198bf80b618caccb3fd57b88c944c9b282eac8d8b306`）。再エンコード（3-B）は要らなかった。下の表は直す前の値。
+
 | 項目 | 収録 | 判定 |
 |---|---|---|
 | High / level 31 / 1280x720 / yuv420p / 24fps | 同じ | 合う |
@@ -38,7 +40,7 @@
 | timebase | 1/12288 | 差はあるが問題なし（flv に入るとき 1/1000 に丸まる） |
 | 色の範囲・行列・原色 | tv・bt709・bt709 | 合う |
 | **色の伝達特性** | **iec61966-2-1（sRGB）** | **合わない**。今の配信は無指定。配信が止まる原因とは考えにくいが、bt709 に揃える |
-| refs、時刻の乱れ、映像と音の始まり・終わりの差、ファイルの欠け | 未確認 | 照合スクリプトで見る |
+| refs、時刻の乱れ、映像と音の始まり・終わりの差、ファイルの欠け | — | 照合スクリプトで合格 |
 
 ## 3. 収録を仕様に合わせる（MacBook Pro）
 
@@ -48,8 +50,8 @@
 ffmpeg -i livecode-90min-master-g48.mp4 -map 0:v:0 -map 0:a:0 -c copy \
   -color_primaries bt709 -color_trc bt709 -colorspace bt709 \
   -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1 \
-  -movflags +faststart livecode-ch2.mp4
-python3 ops/recorded-loop/check_recording.py livecode-ch2.mp4
+  -movflags +faststart livecode-90min-ch2.mp4
+python3 ops/recorded-loop/check_recording.py livecode-90min-ch2.mp4
 ```
 
 `-color_*` と `-bsf:v` は両方要る。前者は mp4 の色情報、後者は配信先に届く H.264 の中の色情報を直す。
@@ -61,7 +63,8 @@ ffmpeg -i <元の収録>.mp4 -map 0:v:0 -map 0:a:0 \
   -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709" \
   -c:v libx264 -preset slow -profile:v high -level:v 3.1 \
   -b:v 1500k -maxrate 1600k -bufsize 1600k -g 48 -keyint_min 48 -sc_threshold 0 \
-  -c:a copy -movflags +faststart livecode-ch2.mp4
+  -c:a copy -movflags +faststart livecode-90min-ch2.mp4
+python3 ops/recorded-loop/check_recording.py livecode-90min-ch2.mp4   # B のあとも必ず照合し直す
 ```
 
 照合は全項目が合格なら終了コード 0。1つでも不合格なら 1 で、項目名が最後の行に出る。
@@ -80,49 +83,80 @@ ffmpeg -i <元の収録>.mp4 -map 0:v:0 -map 0:a:0 \
 
 ## 5. 配置の手順
 
-上から順に行い、確認が通らなければそこで止める。手順5までは、流れている配信は変わらない。**`docker logs` をそのまま表示しない**（ffmpeg の出力に配信キーが入る）。
+上から順に行い、確認が通らなければそこで止める。手順7までは、流れている映像と音は変わらない。**`docker logs` をそのまま表示しない**（ffmpeg の出力に配信キーが入る）。
 
 VPS での作業は `ssh contabo`（shugo）で、`cd ~/services/aoi-broadcasting` してから行う。月曜 03:15〜06:00 は週次の自動処理と重なるので避ける。
 
 | # | すること | 確認 |
 |---|---|---|
-| 1 | MacBook Pro で 3-A を行い、照合する | 全項目が合格（終了コード 0） |
-| 2 | 収録を送る（下の 5-2） | 両方の sha256 が同じ |
-| 3 | PR #27 をマージし、VPS で `git pull --ff-only` | `git status --porcelain` が空 |
-| 4 | 今のイメージに名前を付けて残し、ビルドする（5-4） | `docker images aoi-broadcasting-ch2` に `before-recorded` がある |
-| 5 | コンテナの中で、配信に送らずに試す（5-5） | 照合が全項目合格、収録のパスが出る、`OK` が出る |
-| 6 | 配信の題名と説明欄を直す（6章） | YouTube Studio と Kick の画面 |
-| 7 | 切り替える（5-7）。**ここで配信が数十秒切れる** | 下の「切り替え後の確認」 |
+| 1 | MacBook Pro で 3-A を行い、照合する（済み） | 全項目が合格（終了コード 0） |
+| 2 | 映像回転を止める PR を用意する: `ops/visual-rotation/config.json` の `channels.ch2.enabled` を `false` に。日次と週次の両方で CH2 だけが止まる。**収録ループ中は `deploy_video.sh ch2 ...`（既定が `--replace-set`）を実行しない**。理由はルートの README「映像回転と replace-set を止める」 | PR の差分が `ch2` の1行だけ |
+| 3 | PR #27 と手順2の PR をマージし、VPS で `git pull --ff-only`（5-3） | `git status --porcelain` が空、CH2 の `enabled` が `False` |
+| 4 | staging にある収録を、sha256 を確かめてから置く（5-4） | `OK: 置いた` が出る |
+| 5 | 今のイメージに名前を付けて残し、ビルドする（5-5） | `OK: ビルドした` が出る |
+| 6 | コンテナの中で、配信に送らずに試す（5-6） | 照合が全項目合格、収録のパスが出る、`OK: 書き出せた` が出る |
+| 7 | 配信の題名と説明欄を直す（6章） | YouTube Studio と Kick の画面 |
+| 8 | 切り替える（5-8）。**ここで配信が数十秒切れる** | 下の「切り替え後の確認」 |
+
+任意の確認（手順4の前に MacBook Pro で。全編を復号するので数分かかる）: 何も表示されずに終われば、壊れたコマはない。
 
 ```bash
-# 5-2 MacBook Pro で
-F=livecode-ch2.mp4; D=/opt/suno-mcp/music_data/ch2/recorded
-ssh contabo "install -d -m 755 $D && df -h $D | tail -1"
-rsync --partial --progress "$F" "contabo:$D/.$F.part"
-shasum -a 256 "$F"; ssh contabo "sha256sum $D/.$F.part"
-# 同じ値なら
-ssh contabo "chmod 644 $D/.$F.part && mv -n $D/.$F.part $D/$F && ls -l $D"
+ffmpeg -v error -i output/livecode-90min-ch2.mp4 -f null -
+```
 
-# 5-4 VPS で
-docker tag aoi-broadcasting-ch2:latest aoi-broadcasting-ch2:before-recorded
-docker compose build ch2
+以下はすべて VPS で行う。ファイル名は変数にせず、そのまま書いてある。別の収録を使うときは、名前と sha256 を書き換える。
 
-# 5-5 VPS で（配信先には送らない）
-F=livecode-ch2.mp4
+```bash
+# 5-3 取り込み
+cd ~/services/aoi-broadcasting
+git pull --ff-only && git status --porcelain
+python3 -c "import json; print(json.load(open('ops/visual-rotation/config.json'))['channels']['ch2']['enabled'])"   # False
+
+# 5-4 staging から置く。sha256 が違えば移さない。同名のファイルがあれば上書きしない
+cat > /tmp/livecode-90min-ch2.sha256 <<'EOF'
+d98540fa445701c84657198bf80b618caccb3fd57b88c944c9b282eac8d8b306  livecode-90min-ch2.mp4
+EOF
+install -d -m 755 /opt/suno-mcp/music_data/ch2/recorded
+(cd /home/shugo/nictia-staging && sha256sum -c /tmp/livecode-90min-ch2.sha256) &&
+  test ! -e /opt/suno-mcp/music_data/ch2/recorded/livecode-90min-ch2.mp4 &&
+  mv -n /home/shugo/nictia-staging/livecode-90min-ch2.mp4 /opt/suno-mcp/music_data/ch2/recorded/ &&
+  chmod 644 /opt/suno-mcp/music_data/ch2/recorded/livecode-90min-ch2.mp4 &&
+  (cd /opt/suno-mcp/music_data/ch2/recorded && sha256sum -c /tmp/livecode-90min-ch2.sha256) &&
+  echo 'OK: 置いた'
+
+# 5-5 ビルド。before-recorded が既にあれば止まる（2回目に新しいイメージで上書きしないため）
+cd ~/services/aoi-broadcasting
+if docker image inspect aoi-broadcasting-ch2:before-recorded >/dev/null 2>&1; then
+  echo '中止: before-recorded が既にある'
+else
+  docker tag aoi-broadcasting-ch2:latest aoi-broadcasting-ch2:before-recorded &&
+    docker compose build ch2 && echo 'OK: ビルドした'
+fi
+
+# 5-6 試す（配信先には送らない）
+cd ~/services/aoi-broadcasting
 docker compose run --rm --no-deps -T ch2 \
-  python - "/data/music/recorded/$F" < ops/recorded-loop/check_recording.py
-docker compose run --rm --no-deps -T -e RECORDED_LOOP_FILE="$F" ch2 \
+  python - /data/music/recorded/livecode-90min-ch2.mp4 < ops/recorded-loop/check_recording.py
+docker compose run --rm --no-deps -T -e RECORDED_LOOP_FILE=livecode-90min-ch2.mp4 ch2 \
   python -c 'import main; print(main.recorded_loop_source())'
 docker compose run --rm --no-deps -T ch2 \
-  ffmpeg -v warning -nostdin -y -t 20 -i "/data/music/recorded/$F" \
+  ffmpeg -v warning -nostdin -y -t 20 -i /data/music/recorded/livecode-90min-ch2.mp4 \
   -map 0:v:0 -map 0:a:0 -c copy -tag:v 7 -tag:a 10 \
-  -f tee '[f=flv]/tmp/a.flv|[f=flv]/tmp/b.flv' && echo OK
+  -f tee '[f=flv]/tmp/a.flv|[f=flv]/tmp/b.flv' && echo 'OK: 書き出せた'
 
-# 5-7 VPS で
-printf '\nRECORDED_LOOP_FILE=%s\n' "$F" >> .env.ch2
-grep -c '^RECORDED_LOOP_FILE=' .env.ch2        # 1 であること
-docker compose up -d --no-deps --force-recreate ch2   # restart では .env.ch2 を読み直さない
+# 5-8 切り替え。設定の行が、期待する値で1行だけのときに限り、コンテナを作り直す
+cd ~/services/aoi-broadcasting
+grep -q '^RECORDED_LOOP_FILE=' .env.ch2 ||
+  printf '\nRECORDED_LOOP_FILE=livecode-90min-ch2.mp4\n' >> .env.ch2
+if [ "$(grep '^RECORDED_LOOP_FILE=' .env.ch2)" = 'RECORDED_LOOP_FILE=livecode-90min-ch2.mp4' ]; then
+  docker compose up -d --no-deps --force-recreate ch2   # restart では .env.ch2 を読み直さない
+else
+  echo '中止: .env.ch2 の RECORDED_LOOP_FILE が違う'
+fi
 ```
+
+- 5-5 が「中止」になったとき: `before-recorded` は最初に残した切り替え前のイメージなので、そのまま使う。ビルドだけやり直すなら `docker compose build ch2`
+- 5-8 が「中止」になったとき: `.env.ch2` の `RECORDED_LOOP_FILE` の行を直してから、もう一度行う
 
 ### 切り替え後の確認
 
@@ -142,6 +176,7 @@ docker exec aoi-broadcasting-ch2 python -c "print(sum(1 for f in ('/proc/net/tcp
 1. **通常の再生に戻す**（数十秒）。これで直らなければ 2 へ
 
    ```bash
+   cd ~/services/aoi-broadcasting
    sed -i '/^RECORDED_LOOP_FILE=/d' .env.ch2
    docker compose up -d --no-deps --force-recreate ch2
    ```
@@ -149,11 +184,15 @@ docker exec aoi-broadcasting-ch2 python -c "print(sum(1 for f in ('/proc/net/tcp
 2. **イメージごと前に戻す**
 
    ```bash
+   cd ~/services/aoi-broadcasting
    docker tag aoi-broadcasting-ch2:before-recorded aoi-broadcasting-ch2:latest
    docker compose up -d --no-deps --no-build --force-recreate ch2
    ```
 
-3. 題名と説明欄を元に戻す
+   配信用フォルダのコードは新しいまま残る。このあと `docker compose build ch2` や `up --build` をすると、また新しい `main.py` のイメージになる。古いコードのままにするなら、PR #27 を取り消す PR をマージして `git pull --ff-only` する
+
+3. **映像回転を戻す**: `channels.ch2.enabled` を `true` に戻す PR をマージし、`git pull --ff-only`。`deploy_video.sh ch2` も使ってよくなる
+4. 題名と説明欄を元に戻す
 
 収録が使えないときや、ffmpeg が60秒もたずに5回続けて終わったときは、手を出さなくても通常の再生に戻る。`recorded/` のファイルは残しておいて害はない。
 
@@ -167,13 +206,16 @@ docker exec aoi-broadcasting-ch2 python -c "print(sum(1 for f in ('/proc/net/tcp
 NICTIA のライブコーディング演奏の収録（約103分）を、繰り返し流しています。
 A recorded live coding performance by NICTIA, playing on a loop.
 
-演奏に使ったソフト / Made with Strudel
+演奏に使ったソフト / Made with Strudel (@strudel/web 1.4.0, unmodified)
 https://strudel.cc
 Strudel source code: https://codeberg.org/uzu/strudel
 Strudel is free software, licensed under the GNU AGPL v3.0 or later.
+
+ドラムの音はすべて自作の合成音です。
+All drum samples were synthesized by NICTIA.
 ```
 
 表記について（法的な助言ではない）:
 
+- 使ったのは `@strudel/web` 1.4.0 で、改変していない（npm の表示は AGPL-3.0-or-later）。サンプルは自前で合成したドラム5種だけなので、Strudel の既定の音源についての表記は要らない
 - AGPL が対象にするのは Strudel のプログラムで、演奏した音や録画に自動で及ぶものではないと読んでいる。上は、画面に写るソフトの出所とライセンスを示すための表記
-- **オーナーに確かめること**: (1) 使ったのは公式の strudel.cc か、手を加えた版か。手を加えた版を人が使える形で公開しているなら、その版のソースの場所も書く。(2) 使った音源（サンプル）。Strudel の既定の音源は Strudel 本体とは別のライセンスで、表記が要るものがある。例: 既定の piano は CC BY 3.0（Salamander Grand Piano V3、作者 Alexander Holm）で、使っていれば説明欄に足す。一覧は [dough-samples](https://github.com/felixroos/dough-samples/blob/main/README.md)
