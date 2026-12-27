@@ -97,7 +97,7 @@
       ]
     },
     "ch2": {
-      "enabled": true,
+      "enabled": false,
       "video_dir": "/opt/suno-mcp/music_data/ch2/video",
       "style_suffix": "cinematic calm, soft grain, high detail, no people in foreground, no text, no letters, no watermark, no logo",
       "motion": {
