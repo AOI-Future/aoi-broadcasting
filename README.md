@@ -57,6 +57,7 @@ docker logs -f aoi-broadcasting
 | `FFMPEG_LOOP_PREENCODE_TIMEOUT` | Optional | 背景ループ動画の事前エンコードタイムアウト秒 (default: 120) |
 | `RECORDED_LOOP_FILE` | Optional | 音つき動画1本をその音のまま繰り返す（ファイル名だけ。未設定 = 通常の再生）。「収録ループ」参照 |
 | `RECORDED_LOOP_PLAYS` | Optional | 収録ループで ffmpeg 1回あたりに再生する回数 (default: 1) |
+| `RECORDED_LOOP_MIN_SEC` | Optional | これより短い収録は流さない（秒, default: 600） |
 | `LOG_LEVEL` | Optional | Logging level (default: INFO) |
 | `STREAM_KEY` format | Note | Keys with leading/trailing spaces, control characters, or `|[]` are rejected for safety |
 | `music/` filename safety | Note | 制御文字を含む危険なファイル名はスキップされます |
@@ -137,14 +138,33 @@ ffmpeg -i rec.mp4 -c:v libx264 -preset slow -b:v 1500k -maxrate 2000k -bufsize 4
 
 ### 切り替え方
 
-1. 収録を `/opt/suno-mcp/music_data/ch2/recorded/` に置く（UID 10001 が読める権限。例: 644）。`video/` には置かない（映像回転と `--replace-set` の対象になる）
+1. 収録を `/opt/suno-mcp/music_data/ch2/recorded/` に置く。コンテナは UID 10001 で読むので、フォルダは `755`、ファイルは `644` にする。`video/` には置かない（映像回転と `--replace-set` の対象になる）
 2. 下の「映像回転と replace-set を止める」を済ませる
-3. `.env.ch2` に `RECORDED_LOOP_FILE=<ファイル名>` を足す
-4. 初回だけ、新しい `main.py` を入れるためにビルドする: `docker compose build ch2`
-5. `docker compose up -d --no-deps --force-recreate ch2`（`restart` では `.env.ch2` を読み直さない）
-6. `docker logs aoi-broadcasting-ch2` に `Recorded loop: <ファイル名>` が出ることを確かめる
+3. 初回だけ、配信用フォルダで新しい `main.py` を取り込み、CH2 のイメージを作る（流れている配信はまだ変わらない）
 
-流している収録は上書きしない。差し替えるときは別名で置き、設定を書き換えて手順5を行う。
+   ```bash
+   cd ~/services/aoi-broadcasting
+   git pull --ff-only
+   docker compose build ch2
+   ```
+
+4. 配信には送らずに、コンテナの中で収録を試す。`F` はファイル名。1つ目は収録のパス、2つ目は `OK` が出ればよい。`None` やエラーが出たら、ここで止める
+
+   ```bash
+   F=nictia-livecoding.mp4
+   docker compose run --rm --no-deps -e RECORDED_LOOP_FILE="$F" ch2 \
+     python -c 'import main; print(main.recorded_loop_source())'
+   docker compose run --rm --no-deps ch2 \
+     ffmpeg -v warning -y -t 20 -i "/data/music/recorded/$F" \
+     -map 0:v:0 -map 0:a:0 -c copy -tag:v 7 -tag:a 10 \
+     -f tee '[f=flv]/tmp/a.flv|[f=flv]/tmp/b.flv' && echo OK
+   ```
+
+5. `.env.ch2` に `RECORDED_LOOP_FILE=<ファイル名>` を足す
+6. `docker compose up -d --no-deps --force-recreate ch2`（`restart` では `.env.ch2` を読み直さない）
+7. `docker logs aoi-broadcasting-ch2` に `Recorded loop: <ファイル名>` が出ることを確かめる
+
+流している収録は上書きしない。差し替えるときは別名で置き、手順4で試してから、設定を書き換えて手順6を行う。
 
 ### 戻し方
 
@@ -160,7 +180,11 @@ docker compose up -d --no-deps --force-recreate ch2
 
 - 1回流し終わるたびに ffmpeg を起動し直し、頭から流す（`RESTART_DELAY`、既定5秒の切れ目）。片方の配信先だけが切れたとき、つなぎ直すのは ffmpeg の起動時だけなので、既定は1回ごと
 - `RECORDED_LOOP_PLAYS` を増やすと、その回数だけ切れ目なく続く。そのぶん、切れた配信先が戻るのも遅くなる
-- ファイルが無い・H.264 + AAC でない・値がファイル名でないときは、`ERROR` をログに出して通常の再生に戻る（配信は止めない）。通常の再生を1周するごとに見直す
+- 次のときは `ERROR` をログに出して通常の再生に戻り（配信は止めない）、通常の再生を1周するごとに収録を見直す
+  - ファイルが無い・読めない、値がファイル名でない、H.264 + AAC でない
+  - 尺が `RECORDED_LOOP_MIN_SEC`（既定600秒）より短い、または転送が途中で切れていてファイルが足りない
+  - ffmpeg が60秒もたずに終わることが5回続いた。全部の配信先に数分つながらないときも、これに当たる
+- 途中からの再開はしない。watchdog や healthcheck がコンテナを作り直したとき、手で再起動したときも、収録は頭に戻る
 
 ### 映像回転と replace-set を止める
 

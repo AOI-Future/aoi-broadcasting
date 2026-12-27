@@ -16,9 +16,10 @@ import rotate_visuals  # noqa: E402
 
 TEE = "[f=flv:onfail=ignore]rtmp://example.invalid/live/KEY"
 H264_AAC = [
-    {"codec_type": "video", "codec_name": "h264"},
-    {"codec_type": "audio", "codec_name": "aac"},
+    {"codec_type": "video", "codec_name": "h264", "duration": "6180", "bit_rate": "1500000"},
+    {"codec_type": "audio", "codec_name": "aac", "duration": "6180", "bit_rate": "192000"},
 ]
+FORMAT = {"duration": "6180.0", "size": "1310000000"}
 
 
 class FakeProc:
@@ -52,6 +53,9 @@ class RecordedLoopBase(unittest.TestCase):
             HEALTHCHECK_FILE=self.root / "healthcheck",
             RECORDED_LOOP_FILE="rec.mp4",
             RECORDED_LOOP_PLAYS=1,
+            # Fake ffmpeg processes end at once; count that as a full play
+            # except in the tests about failed runs.
+            RECORDED_SHORT_RUN_SEC=0,
         )
 
     def patch(self, **attrs):
@@ -60,8 +64,9 @@ class RecordedLoopBase(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def probe(self, streams):
-        done = subprocess.CompletedProcess([], 0, stdout=json.dumps({"streams": streams}), stderr="")
+    def probe(self, streams, **fmt):
+        out = json.dumps({"streams": streams, "format": {**FORMAT, **fmt}})
+        done = subprocess.CompletedProcess([], 0, stdout=out, stderr="")
         return mock.patch.object(main.subprocess, "run", return_value=done)
 
 
@@ -124,6 +129,29 @@ class RecordedSourceTests(RecordedLoopBase):
         with self.assertLogs(main.log, "ERROR"):
             self.assertIsNone(main.recorded_loop_source())
 
+    def test_is_file_permission_error_falls_back(self):
+        # Python 3.11 (the container) raises here; newer versions return False.
+        with mock.patch.object(Path, "is_file", side_effect=PermissionError(13, "denied")), \
+                self.assertLogs(main.log, "ERROR"):
+            self.assertIsNone(main.recorded_loop_source())
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores permissions")
+    def test_unsearchable_folder_falls_back(self):
+        self.recording.parent.chmod(0)
+        self.addCleanup(self.recording.parent.chmod, 0o755)
+        with self.assertLogs(main.log, "ERROR"):
+            self.assertIsNone(main.recorded_loop_source())
+
+    def test_short_recording_falls_back(self):
+        with self.probe(H264_AAC, duration="599.9"), self.assertLogs(main.log, "ERROR") as logs:
+            self.assertIsNone(main.recorded_loop_source())
+        self.assertIn("too short", logs.output[0])
+
+    def test_truncated_recording_falls_back(self):
+        with self.probe(H264_AAC, size="900000000"), self.assertLogs(main.log, "ERROR") as logs:
+            self.assertIsNone(main.recorded_loop_source())
+        self.assertIn("truncated", logs.output[0])
+
     def test_paths_are_rejected(self):
         # A cache or video/ path would put the file in reach of pruning/rotation.
         for name in ("/data/video_cache/rec.flv", "../video/rec.mp4", "..", "a\nb.mp4"):
@@ -152,25 +180,66 @@ class RecordedCommandTests(RecordedLoopBase):
         cmd = main.build_recorded_cmd(self.recording, TEE)
         self.assertEqual(cmd[cmd.index("-stream_loop") + 1], "2")
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
-    def test_real_ffmpeg_keeps_audio_and_video_bits(self):
-        def ff(*args):
-            return subprocess.run(["ffmpeg", "-v", "error", "-y", *args],
-                                  check=True, capture_output=True).stdout
 
-        ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=24:d=2",
-           "-f", "lavfi", "-i", "sine=r=44100:d=2", "-ac", "2",
-           "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", str(self.recording))
-        self.assertEqual(main.recorded_loop_source(), self.recording)
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+class RealFfmpegTests(RecordedLoopBase):
+    """A short clip with the recording's real shape: High, 24fps, -g 48, AAC 192k."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(RECORDED_LOOP_MIN_SEC=1)
+        self.ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24:d=4",
+                "-f", "lavfi", "-i", "sine=r=44100:d=4", "-ac", "2",
+                "-c:v", "libx264", "-profile:v", "high", "-preset", "veryfast",
+                "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart", str(self.recording))
+
+    def ff(self, *args):
+        return subprocess.run(["ffmpeg", "-v", "error", "-y", *args],
+                              check=True, capture_output=True).stdout
+
+    def stream(self, plays):
+        """Run the real command (without real-time pacing) into two FLV files."""
+        self.patch(RECORDED_LOOP_PLAYS=plays)
         outs = [self.root / "a.flv", self.root / "b.flv"]
         tee = "|".join(f"[f=flv:onfail=ignore]{o}" for o in outs)
         cmd = main.build_recorded_cmd(self.recording, tee)
         subprocess.run([a for a in cmd if a != "-re"], check=True, capture_output=True)
+        return outs
+
+    def dts(self, path, stream):
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", stream,
+             "-show_entries", "packet=dts_time", "-of", "json", str(path)],
+            check=True, capture_output=True, text=True).stdout
+        return [float(p["dts_time"]) for p in json.loads(out)["packets"]]
+
+    def test_keeps_audio_and_video_bits(self):
+        self.assertEqual(main.recorded_loop_source(), self.recording)
         audio = ("-map", "0:a", "-c", "copy", "-f", "adts", "-")
         video = ("-map", "0:v", "-c", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "h264", "-")
-        for out in outs:
+        for out in self.stream(plays=1):
             for what in (audio, video):
-                self.assertEqual(ff("-i", str(out), *what), ff("-i", str(self.recording), *what))
+                self.assertEqual(self.ff("-i", str(out), *what),
+                                 self.ff("-i", str(self.recording), *what))
+
+    def test_seams_are_monotonic_and_small(self):
+        out = self.stream(plays=3)[0]
+        for stream in ("v:0", "a:0"):
+            with self.subTest(stream=stream):
+                times = self.dts(out, stream)
+                self.assertEqual(len(times), 3 * len(self.dts(self.recording, stream)))
+                steps = [b - a for a, b in zip(times, times[1:])]
+                self.assertGreater(min(steps), 0)
+                self.assertLess(max(steps), 0.1)
+
+    def test_partly_copied_file_is_rejected(self):
+        # ffmpeg itself exits 0 on such a file, and its duration looks complete.
+        data = self.recording.read_bytes()
+        self.recording.write_bytes(data[: len(data) // 2])
+        with self.assertLogs(main.log, "ERROR") as logs:
+            self.assertIsNone(main.recorded_loop_source())
+        self.assertIn("truncated", logs.output[0])
 
 
 class RecordedMainLoopTests(RecordedLoopBase):
@@ -225,6 +294,53 @@ class RecordedMainLoopTests(RecordedLoopBase):
         with self.probe(H264_AAC):
             _, sleep = self.run_main(sleeps=3, side_effect=lambda *a, **k: FakeProc([1]))
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [10, 15, 15])
+
+    def run_failing(self, rc, sleeps):
+        """Every ffmpeg run ends at once; normal playback finds no tracks and waits."""
+        self.patch(RECORDED_SHORT_RUN_SEC=60, RESTART_DELAY=5, MAX_RESTART_DELAY=60, WAIT_NO_MUSIC=30)
+        with self.probe(H264_AAC), \
+                mock.patch.object(main, "run_idle_maintenance", return_value=(0, 0, 0, 0)) as normal, \
+                mock.patch.object(main, "source_tracks", return_value=[]), \
+                self.assertLogs(main.log, "ERROR") as logs:
+            popen, sleep = self.run_main(sleeps=sleeps, side_effect=lambda *a, **k: FakeProc([rc]))
+        return popen.call_count, [c.args[0] for c in sleep.call_args_list], normal.call_count, logs.output
+
+    def test_repeated_short_runs_give_one_normal_cycle(self):
+        for rc in (1, 0):
+            with self.subTest(rc=rc):
+                runs, sleeps, normal, errors = self.run_failing(rc, sleeps=6)
+                # 5 failed runs, one normal cycle (30s wait), then the recording again.
+                self.assertEqual(runs, main.RECORDED_MAX_FAILURES + 1)
+                self.assertEqual(sleeps, [10, 20, 40, 60, 30, 10])
+                self.assertEqual(normal, 1)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("failed 5 times in a row", errors[0])
+
+    def test_long_run_resets_the_failure_count(self):
+        # Runs of 1, 1, 1, 1, 100, 1, 1, 1, 1 seconds never reach five in a row.
+        self.patch(RECORDED_SHORT_RUN_SEC=60)
+        clock = [0.0]
+        lengths = iter([1, 1, 1, 1, 100, 1, 1, 1, 1])
+
+        def fake_stream(cmd, **kwargs):
+            clock[0] += next(lengths)
+            return 1, False
+
+        with self.probe(H264_AAC), \
+                mock.patch.object(main, "_run_stream", side_effect=fake_stream), \
+                mock.patch.object(main.time, "monotonic", side_effect=lambda: clock[0]), \
+                mock.patch.object(main, "run_idle_maintenance") as normal:
+            self.run_main(sleeps=9)
+        normal.assert_not_called()
+        self.assertIsNone(next(lengths, None))
+
+    def test_unreadable_folder_reaches_normal_playback(self):
+        with mock.patch.object(Path, "is_file", side_effect=PermissionError(13, "denied")), \
+                mock.patch.object(main, "run_idle_maintenance", return_value=(0, 0, 0, 0)) as normal, \
+                mock.patch.object(main, "source_tracks", return_value=[]), \
+                self.assertLogs(main.log, "ERROR"):
+            self.run_main()
+        normal.assert_called_once()
 
     def test_missing_recording_uses_normal_playback(self):
         self.recording.unlink()

@@ -97,6 +97,13 @@ RECORDED_LOOP_FILE = os.environ.get("RECORDED_LOOP_FILE", "").strip()
 # Plays per ffmpeg run. A destination dropped by the tee muxer (onfail=ignore)
 # only reconnects when ffmpeg restarts, so keep this small.
 RECORDED_LOOP_PLAYS = _env_int("RECORDED_LOOP_PLAYS", 1, minimum=1)
+# Reject recordings shorter than this (e.g. an export that stopped early).
+RECORDED_LOOP_MIN_SEC = _env_int("RECORDED_LOOP_MIN_SEC", 600, minimum=1)
+# A run shorter than this counts as failed whatever the exit code: ffmpeg also
+# exits 0 when the input ends early. Always below one play of a valid recording.
+RECORDED_SHORT_RUN_SEC = min(60.0, RECORDED_LOOP_MIN_SEC / 2)
+# After this many failed runs in a row, do one cycle of normal playback.
+RECORDED_MAX_FAILURES = 5
 
 _CONTROL_CHAR_PATTERN = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -653,6 +660,33 @@ def _ensure_loop_video() -> None:
         raise
 
 
+def _recording_problem(probe: dict) -> str | None:
+    """Return why a probed recording cannot be looped, or None if it can."""
+    # The first stream of each type is what build_recorded_cmd maps.
+    first: dict[str, dict] = {}
+    for st in probe.get("streams", []):
+        first.setdefault(st.get("codec_type", ""), st)
+    video, audio = first.get("video", {}), first.get("audio", {})
+    if video.get("codec_name") != "h264" or audio.get("codec_name") != "aac":
+        return (
+            "must be H.264 + AAC "
+            f"(video={video.get('codec_name')} audio={audio.get('codec_name')})"
+        )
+    fmt = probe.get("format", {})
+    duration = float(fmt.get("duration", 0))
+    if duration < RECORDED_LOOP_MIN_SEC:
+        return f"is too short ({duration:.0f}s < {RECORDED_LOOP_MIN_SEC}s)"
+    # A faststart MP4 cut off mid-copy still reports its full duration, so
+    # compare the file size with what the stream headers promise.
+    promised = sum(
+        float(st.get("bit_rate", 0)) * float(st.get("duration", 0)) / 8 for st in (video, audio)
+    )
+    size = int(fmt.get("size", 0))
+    if size < promised * 0.99:
+        return f"is truncated ({size} of about {promised:.0f} bytes)"
+    return None
+
+
 def recorded_loop_source() -> Path | None:
     """Return the recording to loop, or None to use normal playback.
 
@@ -666,32 +700,31 @@ def recorded_loop_source() -> Path | None:
         log.error("RECORDED_LOOP_FILE must be a bare file name: %r; using normal playback", name)
         return None
     path = MUSIC_DIR / RECORDED_DIRNAME / name
-    if not path.is_file():
+    try:
+        # Before Python 3.14 is_file() raises when recorded/ is not searchable.
+        found = path.is_file()
+    except OSError as exc:
+        log.error("Cannot access recording %s (%s); using normal playback", path, type(exc).__name__)
+        return None
+    if not found:
         log.error("Recording not found: %s; using normal playback", path)
         return None
     try:
         res = subprocess.run(
             [
                 "ffprobe", "-v", "error",
-                "-show_entries", "stream=codec_type,codec_name",
+                "-show_entries", "stream=codec_type,codec_name,duration,bit_rate:format=duration,size",
                 "-of", "json",
                 str(path),
             ],
             capture_output=True, text=True, timeout=30, check=True,
         )
-        streams = json.loads(res.stdout).get("streams", [])
+        problem = _recording_problem(json.loads(res.stdout))
     except (subprocess.SubprocessError, ValueError, OSError) as exc:
         log.error("Cannot probe recording %s (%s); using normal playback", name, type(exc).__name__)
         return None
-    # The first stream of each type is what build_recorded_cmd maps.
-    first: dict[str, str] = {}
-    for st in streams:
-        first.setdefault(st.get("codec_type", ""), st.get("codec_name", ""))
-    if first.get("video") != "h264" or first.get("audio") != "aac":
-        log.error(
-            "Recording %s must be H.264 + AAC (video=%s audio=%s); using normal playback",
-            name, first.get("video"), first.get("audio"),
-        )
+    if problem:
+        log.error("Recording %s %s; using normal playback", name, problem)
         return None
     return path
 
@@ -873,6 +906,7 @@ def main() -> None:
     restart_delay = RESTART_DELAY
     normalizer = BackgroundNormalizer()
     first_boot = True
+    recorded_failures = 0
 
     while True:
         try:
@@ -881,14 +915,29 @@ def main() -> None:
                 # Track selection, normalization, clip caching and pruning are all
                 # skipped, so their caches stay ready for switching back.
                 log.info("Recorded loop: %s (%d play(s) per run)", recording.name, RECORDED_LOOP_PLAYS)
+                started = time.monotonic()
                 rc, _changed = _run_stream(
                     build_recorded_cmd(recording, output_tee), maintain_tracks=False
                 )
+                ran_for = time.monotonic() - started
                 log.info("ffmpeg exited with code %d", rc)
-                restart_delay = RESTART_DELAY if rc == 0 else min(restart_delay * 2, MAX_RESTART_DELAY)
-                log.info("Restarting cycle in %ds...", restart_delay)
-                time.sleep(restart_delay)
-                continue
+                failed_start = ran_for < RECORDED_SHORT_RUN_SEC
+                recorded_failures = recorded_failures + 1 if failed_start else 0
+                if recorded_failures < RECORDED_MAX_FAILURES:
+                    if rc == 0 and not failed_start:
+                        restart_delay = RESTART_DELAY
+                    else:
+                        restart_delay = min(restart_delay * 2, MAX_RESTART_DELAY)
+                    log.info("Restarting cycle in %ds...", restart_delay)
+                    time.sleep(restart_delay)
+                    continue
+                log.error(
+                    "Recorded loop failed %d times in a row (last run %.0fs, code %d); "
+                    "using normal playback for one cycle",
+                    recorded_failures, ran_for, rc,
+                )
+                recorded_failures = 0
+                restart_delay = RESTART_DELAY
 
             archived, pruned, removed_cache, removed_video = run_idle_maintenance()
             log.debug(
