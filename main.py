@@ -1,6 +1,7 @@
 """Headless streaming server - static image + WAV playlist to YouTube/Kick."""
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -87,6 +88,15 @@ VIDEO_SHUFFLE = os.environ.get("VIDEO_SHUFFLE", "true").lower() in ("true", "1",
 # Soft edge fades between concat clips (BGM-friendly; avoids hard cuts).
 # Seconds of fade-in at start and fade-out at end of each clip. 0 disables.
 VIDEO_FADE_SEC = float(os.environ.get("VIDEO_FADE_SEC", "1.5") or "1.5")
+
+# Recorded-loop mode: play one video with its own audio instead of clips + tracks.
+# RECORDED_LOOP_FILE is a bare file name inside MUSIC_DIR/recorded/. Empty = off.
+# That folder is outside everything the rotation, pruning and caches touch.
+RECORDED_DIRNAME = "recorded"
+RECORDED_LOOP_FILE = os.environ.get("RECORDED_LOOP_FILE", "").strip()
+# Plays per ffmpeg run. A destination dropped by the tee muxer (onfail=ignore)
+# only reconnects when ffmpeg restarts, so keep this small.
+RECORDED_LOOP_PLAYS = _env_int("RECORDED_LOOP_PLAYS", 1, minimum=1)
 
 _CONTROL_CHAR_PATTERN = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -643,6 +653,68 @@ def _ensure_loop_video() -> None:
         raise
 
 
+def recorded_loop_source() -> Path | None:
+    """Return the recording to loop, or None to use normal playback.
+
+    A configured but unusable recording is logged as an error and falls back
+    to normal playback, so a bad setting never takes the channel off air.
+    """
+    name = RECORDED_LOOP_FILE
+    if not name:
+        return None
+    if name in (".", "..") or "/" in name or _CONTROL_CHAR_PATTERN.search(name):
+        log.error("RECORDED_LOOP_FILE must be a bare file name: %r; using normal playback", name)
+        return None
+    path = MUSIC_DIR / RECORDED_DIRNAME / name
+    if not path.is_file():
+        log.error("Recording not found: %s; using normal playback", path)
+        return None
+    try:
+        res = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-show_entries", "stream=codec_type,codec_name",
+                "-of", "json",
+                str(path),
+            ],
+            capture_output=True, text=True, timeout=30, check=True,
+        )
+        streams = json.loads(res.stdout).get("streams", [])
+    except (subprocess.SubprocessError, ValueError, OSError) as exc:
+        log.error("Cannot probe recording %s (%s); using normal playback", name, type(exc).__name__)
+        return None
+    # The first stream of each type is what build_recorded_cmd maps.
+    first: dict[str, str] = {}
+    for st in streams:
+        first.setdefault(st.get("codec_type", ""), st.get("codec_name", ""))
+    if first.get("video") != "h264" or first.get("audio") != "aac":
+        log.error(
+            "Recording %s must be H.264 + AAC (video=%s audio=%s); using normal playback",
+            name, first.get("video"), first.get("audio"),
+        )
+        return None
+    return path
+
+
+def build_recorded_cmd(recording: Path, output_tee: str) -> list[str]:
+    """ffmpeg arguments that send the recording's own video and audio unmodified."""
+    return [
+        "ffmpeg",
+        "-re",
+        "-stream_loop", str(RECORDED_LOOP_PLAYS - 1),
+        "-i", str(recording),
+        "-map", "0:v:0",
+        "-map", "0:a:0",
+        "-c", "copy",
+        # tee passes MP4 codec tags (avc1/mp4a) through and the FLV muxer
+        # rejects them, so set the FLV tags for H.264 and AAC explicitly.
+        "-tag:v", "7",
+        "-tag:a", "10",
+        "-f", "tee",
+        output_tee,
+    ]
+
+
 def run_ffmpeg(
     playlist: Path,
     output_tee: str,
@@ -699,7 +771,16 @@ def run_ffmpeg(
         "1:a",
         output_tee,
     ]
+    return _run_stream(cmd, fingerprint=fingerprint, normalizer=normalizer)
 
+
+def _run_stream(
+    cmd: list[str],
+    fingerprint: str | None = None,
+    normalizer: BackgroundNormalizer | None = None,
+    maintain_tracks: bool = True,
+) -> tuple[int, bool]:
+    """Run and supervise one ffmpeg process. See run_ffmpeg for the result."""
     log.info("Starting ffmpeg stream...")
     try:
         HEALTHCHECK_FILE.write_text(str(time.time()))
@@ -730,7 +811,7 @@ def run_ffmpeg(
                 except OSError:
                     pass
                 next_heartbeat = now + STREAM_HEARTBEAT_INTERVAL
-            if now >= next_normalize_due:
+            if maintain_tracks and now >= next_normalize_due:
                 if normalizer is not None:
                     normalizer.start(max_files=NORMALIZE_MAX_FILES_PER_CYCLE)
                 else:
@@ -795,6 +876,20 @@ def main() -> None:
 
     while True:
         try:
+            recording = recorded_loop_source()
+            if recording is not None:
+                # Track selection, normalization, clip caching and pruning are all
+                # skipped, so their caches stay ready for switching back.
+                log.info("Recorded loop: %s (%d play(s) per run)", recording.name, RECORDED_LOOP_PLAYS)
+                rc, _changed = _run_stream(
+                    build_recorded_cmd(recording, output_tee), maintain_tracks=False
+                )
+                log.info("ffmpeg exited with code %d", rc)
+                restart_delay = RESTART_DELAY if rc == 0 else min(restart_delay * 2, MAX_RESTART_DELAY)
+                log.info("Restarting cycle in %ds...", restart_delay)
+                time.sleep(restart_delay)
+                continue
+
             archived, pruned, removed_cache, removed_video = run_idle_maintenance()
             log.debug(
                 "Idle maintenance summary: archived=%d pruned=%d stale_normalized=%d stale_video=%d",

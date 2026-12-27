@@ -55,6 +55,8 @@ docker logs -f aoi-broadcasting
 | `NORMALIZE_NICE_LEVEL` | Optional | 正規化ffmpegプロセスのnice値。大きいほど低優先度 (default: 10) |
 | `FFMPEG_NORMALIZE_TIMEOUT` | Optional | 1ファイル正規化ffmpegのタイムアウト秒 (default: 1800) |
 | `FFMPEG_LOOP_PREENCODE_TIMEOUT` | Optional | 背景ループ動画の事前エンコードタイムアウト秒 (default: 120) |
+| `RECORDED_LOOP_FILE` | Optional | 音つき動画1本をその音のまま繰り返す（ファイル名だけ。未設定 = 通常の再生）。「収録ループ」参照 |
+| `RECORDED_LOOP_PLAYS` | Optional | 収録ループで ffmpeg 1回あたりに再生する回数 (default: 1) |
 | `LOG_LEVEL` | Optional | Logging level (default: INFO) |
 | `STREAM_KEY` format | Note | Keys with leading/trailing spaces, control characters, or `|[]` are rejected for safety |
 | `music/` filename safety | Note | 制御文字を含む危険なファイル名はスキップされます |
@@ -111,6 +113,62 @@ At least one destination (YouTube or Kick) must be configured.
 - 新規音源は配信中でもバックグラウンドで低優先度（nice）処理し、配信停止を回避します。
 - `NORMALIZE_BOOTSTRAP_BATCH` と `NORMALIZE_MAX_FILES_PER_CYCLE` で、初期処理と定常処理の負荷を分離して制御できます。
 - 元ファイルが更新された場合はシグネチャが変わるため自動で再生成され、不要キャッシュは自動削除されます。
+
+## 収録ループ（CH2 で音つきの長尺収録を流す）
+
+`.env.ch2` に `RECORDED_LOOP_FILE` があるときだけ、曲と映像クリップの代わりに `<MUSIC_DIR>/recorded/` の動画1本を流す。映像も音も再エンコードせず（`-c copy`）、音量の処理もしない。CH1 は `.env.ch1` に書かない限り変わらない。
+
+### 収録の条件
+
+H.264 + AAC。そのまま送るので、キーフレームの間隔も収録のものになる（YouTube Live の推奨は4秒以下）。置く前に確かめる。
+
+```bash
+ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,bit_rate -of compact rec.mp4
+# キーフレームの時刻（先頭60秒）。隣どうしの差が4秒を超えるなら、置く前に再エンコードする
+ffprobe -v error -select_streams v:0 -skip_frame nokey -read_intervals '%+60' -show_entries frame=pts_time -of csv=p=0 rec.mp4
+```
+
+間隔が長い場合（映像だけ再エンコード。24fps で2秒ごと、音はそのまま）:
+
+```bash
+ffmpeg -i rec.mp4 -c:v libx264 -preset slow -b:v 1500k -maxrate 2000k -bufsize 4000k \
+  -g 48 -keyint_min 48 -sc_threshold 0 -pix_fmt yuv420p -c:a copy -movflags +faststart rec-g48.mp4
+```
+
+### 切り替え方
+
+1. 収録を `/opt/suno-mcp/music_data/ch2/recorded/` に置く（UID 10001 が読める権限。例: 644）。`video/` には置かない（映像回転と `--replace-set` の対象になる）
+2. 下の「映像回転と replace-set を止める」を済ませる
+3. `.env.ch2` に `RECORDED_LOOP_FILE=<ファイル名>` を足す
+4. 初回だけ、新しい `main.py` を入れるためにビルドする: `docker compose build ch2`
+5. `docker compose up -d --no-deps --force-recreate ch2`（`restart` では `.env.ch2` を読み直さない）
+6. `docker logs aoi-broadcasting-ch2` に `Recorded loop: <ファイル名>` が出ることを確かめる
+
+流している収録は上書きしない。差し替えるときは別名で置き、設定を書き換えて手順5を行う。
+
+### 戻し方
+
+`.env.ch2` から `RECORDED_LOOP_FILE` を消し、CH2 のコンテナを作り直すだけ。ビルドは要らない。
+
+```bash
+docker compose up -d --no-deps --force-recreate ch2
+```
+
+収録ループ中は曲の選択・正規化・映像の再エンコード・キャッシュの掃除を行わないので、`normalized/ch2` と `video_cache/ch2` は切り替え前のまま残り、すぐ通常の再生に戻る。映像回転を止めた場合は、それも元に戻す。
+
+### 動き
+
+- 1回流し終わるたびに ffmpeg を起動し直し、頭から流す（`RESTART_DELAY`、既定5秒の切れ目）。片方の配信先だけが切れたとき、つなぎ直すのは ffmpeg の起動時だけなので、既定は1回ごと
+- `RECORDED_LOOP_PLAYS` を増やすと、その回数だけ切れ目なく続く。そのぶん、切れた配信先が戻るのも遅くなる
+- ファイルが無い・H.264 + AAC でない・値がファイル名でないときは、`ERROR` をログに出して通常の再生に戻る（配信は止めない）。通常の再生を1周するごとに見直す
+
+### 映像回転と replace-set を止める
+
+どちらも `recorded/` には触らないので、動いていても収録は消えない。止めるのは、使わない映像の生成（費用）と、CH2 の不要な再起動を避けるため。
+
+- **映像回転**: `ops/visual-rotation/config.json` の `channels.ch2.enabled` を `false` にする PR を出し、マージ後に配信用フォルダで `git pull --ff-only`。毎日の `aoi-visual-rotation.timer` と、週次の `weekly_pipeline.sh`（`--fill-to-max`）の両方で CH2 だけが止まる。戻すときは `true` にする。timer 自体を止めると CH1 も止まるので使わない
+- **replace-set**: 自動では動かない。収録ループ中は `ops/suno-v6/scripts/deploy_video.sh ch2 ...` を実行しない。`--replace-set`（既定）は `video/` の中身を消し、最後に CH2 を再起動するので、収録が頭に戻る。次の映像を先に入れておくなら `--append --no-restart` を付ける
+- 曲の追加と60本への整理（`deploy_tracks.py` / `ingest_clip.py`）は `music_data/ch2/` 直下の音源だけが対象なので、続けてよい
 
 ## Directory Structure
 
