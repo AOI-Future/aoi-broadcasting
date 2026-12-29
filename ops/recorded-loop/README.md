@@ -264,6 +264,8 @@ docker compose up -d --no-deps --force-recreate ch2
 2. VPS で YouTube Data API の `videos.insert` を使い、**非公開**で上げる。Python は `ops/yt-venv`、認証は `ops/credentials/token_ch2.json`（値は表示しない）。先に `channels.list(mine=True)` の ID がライブのチャンネルと同じこと、同じ題名の動画がないことを確かめる。配信と回線を分け合うので、約5MB/秒に抑える
 3. 題名は `NICTIA Live Coding Techno Mix #<回> (90 min) — <使い始めた日>`。説明欄には、いつから CH2 で使ったか（日本時間）、長さと曲数、AI のライブコーディングによる収録であることを日英で書く。「子ども向けではない」にし、ほかは既定のまま
 4. 処理が終わり、長さが合い、再生できることを確かめてから **公開** にする。ログインしていない状態で視聴ページを開いて確かめる
-5. ライブの説明欄の「いま流れているもの」も新しい収録に合わせる。`videos.update(part=snippet)` は送らなかった項目が消えるので、今の題名・カテゴリ・言語・タグを読んでそのまま送り返す
+5. サムネイルは `make_thumbnail.py` で作る（Pillow が要る）。明るく、コードと映像の両方が見える秒を2〜3か所試し、168x94 に縮めても読めるものを選んで `thumbnails.set` で付ける
+   `python3 ops/recorded-loop/make_thumbnail.py <収録>.mp4 <秒> <回> out.jpg --font ~/Library/Fonts/HackNerdFontMono-Bold.ttf`（1回目は 5180 秒）
+6. ライブの説明欄の「いま流れているもの」も新しい収録に合わせる。`videos.update(part=snippet)` は送らなかった項目が消えるので、今の題名・カテゴリ・言語・タグを読んでそのまま送り返す
 
 `.env.ch2` の `YOUTUBE_BROADCAST_DESCRIPTION` は、配信枠を作り直すときに使われる。直していなければ、作り直しで古い説明に戻る。
