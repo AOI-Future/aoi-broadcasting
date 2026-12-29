@@ -1,7 +1,11 @@
 import importlib.util
 import shutil
+import signal
+import socket
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -36,6 +40,66 @@ class PlanTests(unittest.TestCase):
                 self.assertLessEqual(abs(residue), 512)
 
 
+class RelayTests(unittest.TestCase):
+    """Whose pause was it?"""
+
+    def relay_pause(self, sender_sleep, receiver_sleep):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            def receive():
+                conn, _ = server.accept()
+                with conn:
+                    time.sleep(receiver_sleep)
+                    while conn.recv(65536):
+                        pass
+
+            thread = threading.Thread(target=receive)
+            thread.start()
+            relay = seam_test.Relay(server.getsockname()[1])
+            relay.start()
+            with socket.create_connection(("127.0.0.1", relay.port)) as sender:
+                sender.sendall(bytes(16 << 20))  # more than the socket buffers hold
+                time.sleep(sender_sleep)
+                sender.sendall(b"end")
+            thread.join()
+            relay.server.close()
+        return max(relay.pauses)
+
+    def test_silent_sender(self):
+        p = self.relay_pause(sender_sleep=1.5, receiver_sleep=0)
+        self.assertGreater(p.seconds, 1.2)
+        self.assertLess(p.receiver_wait, 0.5)
+
+    def test_stuck_receiver(self):
+        p = self.relay_pause(sender_sleep=0, receiver_sleep=1.5)
+        self.assertGreater(p.receiver_wait, 1.2)
+        self.assertLess(p.seconds - p.receiver_wait, 0.5)
+
+
+class ProblemTests(unittest.TestCase):
+    def result(self, **changes):
+        stream = {"min_step": 0.0232, "max_step": 0.05, "size_mismatches": 0}
+        return {"connections": 1, "laps_seen": 2, "stopped_on_purpose": True, "sender_exit": -9,
+                "longest_pauses": [], "timestamps_rewritten": 0, "av_drift": 0,
+                "video": {**stream, "min_step": 0.041}, "audio": stream, **changes}
+
+    def test_good_run(self):
+        self.assertEqual(seam_test.problems(self.result(), True), [])
+
+    def test_tiny_video_step(self):
+        video = {"min_step": 0.001, "max_step": 0.05, "size_mismatches": 0}
+        self.assertEqual(len(seam_test.problems(self.result(video=video), True)), 1)
+
+    def test_rewritten_timestamps(self):
+        self.assertEqual(len(seam_test.problems(self.result(timestamps_rewritten=3), True)), 1)
+
+    def test_pause_names_its_side(self):
+        for wait, word in ((0.0, "sender"), (56.0, "receiver")):
+            pause = {"seconds": 56.5, "receiver_wait": wait, "at": 66.9, "bytes_before": 1}
+            bad = seam_test.problems(self.result(longest_pauses=[pause]), True)
+            self.assertEqual(len(bad), 1)
+            self.assertTrue(bad[0].startswith(word), bad)
+
+
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
 class SeamTests(unittest.TestCase):
     """The command of main.py, sent over RTMP to a receiver on this machine."""
@@ -62,13 +126,21 @@ class SeamTests(unittest.TestCase):
         r = seam_test.measure(self.loop, plays=3)
         self.assertEqual(r["problems"], [])
         self.assertEqual((r["connections"], r["laps_seen"]), (1, 3))
-        self.assertLess(r["longest_pauses"][0][0], 1.0)
+        self.assertLess(r["longest_pauses"][0]["seconds"], 1.0)
         self.assertGreater(r["wall_seconds"], 10)  # real-time pace, not a burst
 
     def test_stopping_early_still_reports(self):
         r = seam_test.measure(self.loop, plays=99, seconds=8, burst=2)
         self.assertTrue(r["stopped_on_purpose"])
         self.assertEqual(r["problems"], [])
+
+    def test_pause_that_lasts_until_the_end_is_reported(self):
+        def freeze_later(sender):
+            threading.Timer(5, sender.send_signal, [signal.SIGSTOP]).start()
+
+        r = seam_test.measure(self.loop, plays=99, seconds=9, on_start=freeze_later)
+        self.assertGreater(r["longest_pauses"][0]["seconds"], 3)
+        self.assertTrue(any("sender was silent" in p for p in r["problems"]), r["problems"])
 
     def test_untrimmed_recording_is_reported(self):
         r = seam_test.measure(self.raw, plays=2, realtime=False)

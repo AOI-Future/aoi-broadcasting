@@ -3,9 +3,10 @@
 
 Runs the exact command main.py builds against a receiver on 127.0.0.1, through a
 byte-counting relay, then checks what arrived: one connection for the whole run,
-no pause in the bytes, timestamps that only move forward, and an audio/video
-offset that does not change from lap to lap. Nothing is sent to a broadcast
-destination and no broadcast setting is read.
+no pause in the bytes, timestamps that move forward at the normal pace, and an
+audio/video offset that does not change from lap to lap. A pause is reported with
+its cause: the sender was silent, or the receiver did not take the data. Nothing
+is sent to a broadcast destination and no broadcast setting is read.
 
 Usage:
   python3 ops/recorded-loop/seam_test.py rec.mp4 --plays 3 [--burst 5340 --seconds 240]
@@ -25,6 +26,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Callable, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import main  # noqa: E402
@@ -33,6 +35,17 @@ FRAME_SLACK = 0.1  # seconds; the largest step allowed between packets
 # An audio packet lasts 23.2 ms. A much shorter step means the encoder priming is
 # being replayed at the seam; make_loop_file.py removes it.
 MIN_AUDIO_STEP = 0.010
+# A video frame lasts 41.7 ms. ffmpeg rewrites timestamps that go backwards as
+# steps of 1 ms, so a tiny step is a hidden jump back.
+MIN_VIDEO_STEP = 0.020
+MAX_PAUSE = 1.0  # seconds without data
+
+
+class Pause(NamedTuple):
+    seconds: float
+    receiver_wait: float  # the part spent handing data to a receiver that did not take it
+    at: float  # seconds since the first byte, when the pause ended
+    bytes_before: int
 
 
 def free_port() -> int:
@@ -51,8 +64,16 @@ class Relay(threading.Thread):
         self.port = self.server.getsockname()[1]
         self.connections = 0
         self.bytes = 0
+        self.created = time.monotonic()
         self.first = self.last = 0.0
-        self.gaps: list[tuple[float, float, int]] = []  # (length, seconds since first byte, bytes before)
+        self.handed_on = 0.0  # when the last data was passed on; 0 while that is still going on
+        self.pauses: list[Pause] = []
+
+    def pause_until(self, now: float) -> Pause:
+        """The silence from the last data to *now*, and whose it was."""
+        last, handed_on = self.last or self.created, self.handed_on
+        waited = (handed_on or now) - last if self.last else 0.0
+        return Pause(now - last, min(max(waited, 0.0), now - last), now - (self.first or now), self.bytes)
 
     def run(self) -> None:
         while True:
@@ -72,12 +93,15 @@ class Relay(threading.Thread):
                     now = time.monotonic()
                     self.first = self.first or now
                     if self.last:
-                        self.gaps.append((now - self.last, now - self.first, self.bytes))
-                        if len(self.gaps) > 5000:
-                            self.gaps = sorted(self.gaps, reverse=True)[:50]
+                        self.pauses.append(self.pause_until(now))
+                        if len(self.pauses) > 5000:
+                            self.pauses = sorted(self.pauses, reverse=True)[:50]
+                    self.handed_on = 0.0
                     self.last = now
                     self.bytes += len(data)
                 dst.sendall(data)
+                if count:
+                    self.handed_on = time.monotonic()
         except OSError:
             pass
         finally:
@@ -125,19 +149,27 @@ def analyse(recording: Path, received: Path) -> dict:
     return result
 
 
+def clean_log(path: Path) -> list[str]:
+    lines = path.read_text(errors="replace").splitlines()
+    return [re.sub(r" @ 0x[0-9a-f]+", "", line.strip()) for line in lines if line.strip()]
+
+
 def measure(recording: Path, plays: int, seconds: float | None = None,
             workdir: str | None = None, realtime: bool = True,
-            ffmpeg: str = "ffmpeg", burst: float = 0) -> dict:
+            ffmpeg: str = "ffmpeg", burst: float = 0,
+            on_start: Callable[[subprocess.Popen], None] | None = None) -> dict:
+    """Send, receive and compare. *on_start* gets the sender process (for tests)."""
     tmp = Path(tempfile.mkdtemp(prefix="seam-", dir=workdir))
     receiver = sender = None
     relay = None
     try:
         received = tmp / "received.flv"
         port = free_port()
-        receiver = subprocess.Popen(
-            [ffmpeg, "-v", "error", "-nostdin", "-y", "-listen", "1", "-copyts",
-             "-i", f"rtmp://127.0.0.1:{port}/live/test", "-c", "copy",
-             "-f", "flv", str(received)], stderr=subprocess.PIPE, text=True)
+        with open(tmp / "receiver.log", "w") as log:
+            receiver = subprocess.Popen(
+                [ffmpeg, "-v", "warning", "-nostats", "-nostdin", "-y", "-listen", "1", "-copyts",
+                 "-i", f"rtmp://127.0.0.1:{port}/live/test", "-c", "copy",
+                 "-f", "flv", str(received)], stderr=log)
         time.sleep(1)
         relay = Relay(port)
         relay.start()
@@ -149,28 +181,35 @@ def measure(recording: Path, plays: int, seconds: float | None = None,
         if burst and realtime:
             at = cmd.index("-re") + 1
             cmd[at:at] = ["-readrate_initial_burst", str(burst)]
-        with open(tmp / "sender.log", "w+") as log:
+        with open(tmp / "sender.log", "w") as log:
             started = time.monotonic()
             sender = subprocess.Popen(cmd, stderr=log)
-            stopped = False
-            try:
-                sender.wait(timeout=seconds)
-            except subprocess.TimeoutExpired:
-                # ffmpeg may keep sending after SIGTERM; what arrived is enough.
-                stopped = True
-                sender.kill()
-                sender.wait()
-            took = time.monotonic() - started
-            log.seek(0)
-            warnings = [re.sub(r" @ 0x[0-9a-f]+", "", line.strip()) for line in log if line.strip()]
-        receiver.communicate(timeout=60)
-        gaps = sorted(relay.gaps, reverse=True)
+        if on_start:
+            on_start(sender)
+        stopped = False
+        try:
+            sender.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            stopped = True
+        # A pause that lasts until the end has no later data to reveal it.
+        last_pause = relay.pause_until(time.monotonic())
+        if stopped:
+            sender.kill()  # ffmpeg may keep sending after SIGTERM; what arrived is enough
+            sender.wait()
+        took = time.monotonic() - started
+        receiver.wait(timeout=60)
+        pauses = sorted([*relay.pauses, last_pause], reverse=True)
+        sender_log, receiver_log = clean_log(tmp / "sender.log"), clean_log(tmp / "receiver.log")
         result = {
             "sender_exit": sender.returncode, "stopped_on_purpose": stopped,
             "wall_seconds": round(took, 1), "connections": relay.connections,
             "bytes": relay.bytes,
-            "longest_pauses": [[round(g, 3), round(t, 1), n] for g, t, n in gaps[:5]],
-            "sender_warnings": warnings[:10], "warning_count": len(warnings),
+            "longest_pauses": [
+                {"seconds": round(p.seconds, 3), "receiver_wait": round(p.receiver_wait, 3),
+                 "at": round(p.at, 1), "bytes_before": p.bytes_before} for p in pauses[:5]],
+            "sender_warnings": sender_log[:10], "receiver_warnings": receiver_log[:10],
+            "timestamps_rewritten": sum(
+                bool(re.search(r"non.?monoton", line, re.I)) for line in sender_log + receiver_log),
             **analyse(recording, received),
         }
         result["problems"] = problems(result, realtime)
@@ -193,8 +232,13 @@ def problems(r: dict, realtime: bool) -> list[str]:
         bad.append("no seam was crossed")
     if not r["stopped_on_purpose"] and r["sender_exit"] != 0:
         bad.append(f"ffmpeg exited with {r['sender_exit']}")
-    if realtime and r["longest_pauses"] and r["longest_pauses"][0][0] > 1.0:
-        bad.append(f"sending paused for {r['longest_pauses'][0][0]}s")
+    for p in r["longest_pauses"] if realtime else []:
+        if p["seconds"] - p["receiver_wait"] > MAX_PAUSE:
+            bad.append(f"sender was silent for {p['seconds'] - p['receiver_wait']:.1f}s (at {p['at']}s)")
+        elif p["seconds"] > MAX_PAUSE:
+            bad.append(f"receiver held the data up for {p['receiver_wait']:.1f}s (at {p['at']}s); measure again")
+    if r["timestamps_rewritten"]:
+        bad.append(f"ffmpeg rewrote timestamps that went backwards ({r['timestamps_rewritten']} warnings)")
     for name in ("video", "audio"):
         if r[name]["min_step"] <= 0:
             bad.append(f"{name} timestamps do not always increase")
@@ -202,6 +246,8 @@ def problems(r: dict, realtime: bool) -> list[str]:
             bad.append(f"{name} timestamps jump by {r[name]['max_step']}s")
         if name == "audio" and 0 < r[name]["min_step"] < MIN_AUDIO_STEP:
             bad.append(f"audio packets overlap at the seam (step {r[name]['min_step']}s)")
+        if name == "video" and 0 < r[name]["min_step"] < MIN_VIDEO_STEP:
+            bad.append(f"video timestamps nearly stand still (step {r[name]['min_step']}s)")
         if r[name]["size_mismatches"]:
             bad.append(f"{r[name]['size_mismatches']} {name} packets differ from the recording")
     if r["av_drift"] > 0.002 * max(1, r["laps_seen"] - 1):
