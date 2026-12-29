@@ -219,3 +219,51 @@ All drum samples were synthesized by NICTIA.
 
 - 使ったのは `@strudel/web` 1.4.0 で、改変していない（npm の表示は AGPL-3.0-or-later）。サンプルは自前で合成したドラム5種だけなので、Strudel の既定の音源についての表記は要らない
 - AGPL が対象にするのは Strudel のプログラムで、演奏した音や録画に自動で及ぶものではないと読んでいる。上は、画面に写るソフトの出所とライセンスを示すための表記
+
+## 7. 切れ目なしで回す
+
+既定（`RECORDED_LOOP_PLAYS=1`）は1周ごとに ffmpeg を起動し直すので、送信が約6秒切れる。回数を増やすと、1本の接続のまま頭に戻る。`main.py` の変更もビルドも要らない。
+
+**ファイルを1つ作り直す。** AAC の頭には、プレーヤーが読み飛ばす助走（と末尾の詰め物）がある。`-c copy` はそれも送るので、そのまま繰り返すと継ぎ目ごとに約70ミリ秒の余分な音が挟まる。`make_loop_file.py` はその数パケットだけを除く（映像と残りの音は同じデータ）。
+
+```bash
+python3 ops/recorded-loop/make_loop_file.py livecode-90min-v3-ch2.mp4 livecode-90min-v3-ch2-loop.mp4
+python3 ops/recorded-loop/check_recording.py livecode-90min-v3-ch2-loop.mp4
+# 自分の中の受け口に実時間で送り、継ぎ目を測る。配信先には送らない。90分を1回またぐのに95分かかる
+python3 ops/recorded-loop/seam_test.py livecode-90min-v3-ch2-loop.mp4 --plays 3 --seconds 5700
+```
+
+**回数は、合計が7日になる数にする**（90分なら 112）。合計は20日を超えない。送信の時刻は 32 ビットのミリ秒で、24.8 日を過ぎると壊れる（手元で再現した）。回数が終わると今までどおり約6秒切れて、頭から始まる。
+
+配信先が1つのチャンネル（CH2 は YouTube だけ）で使う。接続が切れると ffmpeg がすぐ終わり、`main.py` が約10秒後につなぎ直して頭から流す。配信先が2つ以上だと、片方だけ切れたときに ffmpeg が終わらず、残りの回数が終わるまで戻らない。
+
+### 反映（VPS）
+
+5章と同じく、sha256 を確かめて `recorded/` に置いてから、`.env.ch2` の2行を変えて CH2 だけを作り直す。
+
+```bash
+cd ~/services/aoi-broadcasting
+sed -i -e 's/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4/' -e '/^RECORDED_LOOP_PLAYS=/d' .env.ch2
+printf '\nRECORDED_LOOP_PLAYS=112\n' >> .env.ch2
+docker compose up -d --no-deps --force-recreate ch2
+```
+
+### 戻す
+
+```bash
+cd ~/services/aoi-broadcasting
+sed -i -e 's/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=livecode-90min-v3-ch2.mp4/' -e '/^RECORDED_LOOP_PLAYS=/d' .env.ch2
+docker compose up -d --no-deps --force-recreate ch2
+```
+
+## 8. 使った収録を YouTube に残す
+
+収録を差し替えたら、前と同じ形で NICTIA のチャンネル（CH2 のライブと同じ）に動画として上げる。
+
+1. `recorded/` のファイルの sha256 が、照合したものと同じことを確かめる
+2. VPS で YouTube Data API の `videos.insert` を使い、**非公開**で上げる。Python は `ops/yt-venv`、認証は `ops/credentials/token_ch2.json`（値は表示しない）。先に `channels.list(mine=True)` の ID がライブのチャンネルと同じこと、同じ題名の動画がないことを確かめる。配信と回線を分け合うので、約5MB/秒に抑える
+3. 題名は `NICTIA Live Coding Techno Mix #<回> (90 min) — <使い始めた日>`。説明欄には、いつから CH2 で使ったか（日本時間）、長さと曲数、AI のライブコーディングによる収録であることを日英で書く。「子ども向けではない」にし、ほかは既定のまま
+4. 処理が終わり、長さが合い、再生できることを確かめてから **公開** にする。ログインしていない状態で視聴ページを開いて確かめる
+5. ライブの説明欄の「いま流れているもの」も新しい収録に合わせる。`videos.update(part=snippet)` は送らなかった項目が消えるので、今の題名・カテゴリ・言語・タグを読んでそのまま送り返す
+
+`.env.ch2` の `YOUTUBE_BROADCAST_DESCRIPTION` は、配信枠を作り直すときに使われる。直していなければ、作り直しで古い説明に戻る。
