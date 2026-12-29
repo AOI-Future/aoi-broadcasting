@@ -229,13 +229,15 @@ All drum samples were synthesized by NICTIA.
 ```bash
 python3 ops/recorded-loop/make_loop_file.py livecode-90min-v3-ch2.mp4 livecode-90min-v3-ch2-loop.mp4
 python3 ops/recorded-loop/check_recording.py livecode-90min-v3-ch2-loop.mp4
-# 自分の中の受け口に実時間で送り、継ぎ目を測る。配信先には送らない。90分を1回またぐのに95分かかる
-python3 ops/recorded-loop/seam_test.py livecode-90min-v3-ch2-loop.mp4 --plays 3 --seconds 5700
+# 自分の中の受け口に送り、継ぎ目を測る。配信先には送らない。89分までは早送りし、継ぎ目は実時間でまたぐ
+python3 ops/recorded-loop/seam_test.py livecode-90min-v3-ch2-loop.mp4 --plays 3 --burst 5340 --seconds 240
 ```
 
 **回数は、合計が7日になる数にする**（90分なら 112）。合計は20日を超えない。送信の時刻は 32 ビットのミリ秒で、24.8 日を過ぎると壊れる（手元で再現した）。回数が終わると今までどおり約6秒切れて、頭から始まる。
 
 配信先が1つのチャンネル（CH2 は YouTube だけ）で使う。接続が切れると ffmpeg がすぐ終わり、`main.py` が約10秒後につなぎ直して頭から流す。配信先が2つ以上だと、片方だけ切れたときに ffmpeg が終わらず、残りの回数が終わるまで戻らない。
+
+`seam_test.py` の受け取り先（`--workdir`、既定は一時フォルダ）は内蔵 SSD にする。HDD に置いて他の処理と重なったとき、56秒の休止が1度記録された（再現せず。書き込み待ちとみられる）。
 
 ### 反映（VPS）
 

@@ -65,6 +65,11 @@ class SeamTests(unittest.TestCase):
         self.assertLess(r["longest_pauses"][0][0], 1.0)
         self.assertGreater(r["wall_seconds"], 10)  # real-time pace, not a burst
 
+    def test_stopping_early_still_reports(self):
+        r = seam_test.measure(self.loop, plays=99, seconds=8, burst=2)
+        self.assertTrue(r["stopped_on_purpose"])
+        self.assertEqual(r["problems"], [])
+
     def test_untrimmed_recording_is_reported(self):
         r = seam_test.measure(self.raw, plays=2, realtime=False)
         self.assertTrue(any("overlap" in p for p in r["problems"]), r["problems"])

@@ -8,7 +8,7 @@ offset that does not change from lap to lap. Nothing is sent to a broadcast
 destination and no broadcast setting is read.
 
 Usage:
-  python3 ops/recorded-loop/seam_test.py rec.mp4 --plays 3 [--seconds 5700]
+  python3 ops/recorded-loop/seam_test.py rec.mp4 --plays 3 [--burst 5340 --seconds 240]
 
 The received copy (about the size of what was played) goes to a temporary folder
 that is removed at the end. Exit code: 0 = pass, 1 = fail, 2 = cannot measure.
@@ -52,7 +52,7 @@ class Relay(threading.Thread):
         self.connections = 0
         self.bytes = 0
         self.first = self.last = 0.0
-        self.gaps: list[tuple[float, float]] = []  # (length, seconds since first byte)
+        self.gaps: list[tuple[float, float, int]] = []  # (length, seconds since first byte, bytes before)
 
     def run(self) -> None:
         while True:
@@ -72,7 +72,7 @@ class Relay(threading.Thread):
                     now = time.monotonic()
                     self.first = self.first or now
                     if self.last:
-                        self.gaps.append((now - self.last, now - self.first))
+                        self.gaps.append((now - self.last, now - self.first, self.bytes))
                         if len(self.gaps) > 5000:
                             self.gaps = sorted(self.gaps, reverse=True)[:50]
                     self.last = now
@@ -127,7 +127,7 @@ def analyse(recording: Path, received: Path) -> dict:
 
 def measure(recording: Path, plays: int, seconds: float | None = None,
             workdir: str | None = None, realtime: bool = True,
-            ffmpeg: str = "ffmpeg") -> dict:
+            ffmpeg: str = "ffmpeg", burst: float = 0) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix="seam-", dir=workdir))
     receiver = sender = None
     relay = None
@@ -146,6 +146,9 @@ def measure(recording: Path, plays: int, seconds: float | None = None,
             recording, f"[f=flv:onfail=ignore]rtmp://127.0.0.1:{relay.port}/live/test")
         cmd = [ffmpeg, "-nostdin", "-nostats", "-v", "warning"] + [
             a for a in cmd[1:] if realtime or a != "-re"]
+        if burst and realtime:
+            at = cmd.index("-re") + 1
+            cmd[at:at] = ["-readrate_initial_burst", str(burst)]
         with open(tmp / "sender.log", "w+") as log:
             started = time.monotonic()
             sender = subprocess.Popen(cmd, stderr=log)
@@ -153,9 +156,10 @@ def measure(recording: Path, plays: int, seconds: float | None = None,
             try:
                 sender.wait(timeout=seconds)
             except subprocess.TimeoutExpired:
+                # ffmpeg may keep sending after SIGTERM; what arrived is enough.
                 stopped = True
-                sender.terminate()
-                sender.wait(timeout=30)
+                sender.kill()
+                sender.wait()
             took = time.monotonic() - started
             log.seek(0)
             warnings = [re.sub(r" @ 0x[0-9a-f]+", "", line.strip()) for line in log if line.strip()]
@@ -165,7 +169,7 @@ def measure(recording: Path, plays: int, seconds: float | None = None,
             "sender_exit": sender.returncode, "stopped_on_purpose": stopped,
             "wall_seconds": round(took, 1), "connections": relay.connections,
             "bytes": relay.bytes,
-            "longest_pauses": [[round(g, 3), round(t, 1)] for g, t in gaps[:5]],
+            "longest_pauses": [[round(g, 3), round(t, 1), n] for g, t, n in gaps[:5]],
             "sender_warnings": warnings[:10], "warning_count": len(warnings),
             **analyse(recording, received),
         }
@@ -210,12 +214,14 @@ def cli() -> int:
     ap.add_argument("recording", type=Path)
     ap.add_argument("--plays", type=int, default=3)
     ap.add_argument("--seconds", type=float, help="stop the sender after this long")
+    ap.add_argument("--burst", type=float, default=0,
+                    help="send this many seconds at full speed first, then in real time")
     ap.add_argument("--workdir", help="where the received copy goes (default: the temp folder)")
     ap.add_argument("--fast", action="store_true", help="drop -re; checks timestamps, not pauses")
     ap.add_argument("--ffmpeg", default=os.environ.get("SEAM_FFMPEG", "ffmpeg"))
     a = ap.parse_args()
     try:
-        r = measure(a.recording, a.plays, a.seconds, a.workdir, not a.fast, a.ffmpeg)
+        r = measure(a.recording, a.plays, a.seconds, a.workdir, not a.fast, a.ffmpeg, a.burst)
     except (OSError, subprocess.SubprocessError, ValueError, IndexError) as e:
         print(f"cannot measure: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
