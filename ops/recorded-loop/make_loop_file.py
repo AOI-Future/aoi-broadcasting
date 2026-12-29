@@ -20,24 +20,27 @@ FRAME = 1024  # samples in one AAC LC packet
 MAX_RESIDUE = 512  # samples; half a packet is the best any packet cut can do
 
 
-def audio_packets(path: Path) -> tuple[int, int, int]:
-    """(packet count, samples skipped at the start, samples discarded at the end)."""
+def audio_layout(path: Path) -> tuple[int, int, int, int]:
+    """(packet count, samples skipped at the start, samples to be heard, sample rate).
+
+    The length comes from the stream duration: ffprobe 7.1 does not report the
+    padding in the last packet, while newer versions do.
+    """
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
-         "packet=size:packet_side_data=skip_samples,discard_padding", "-of", "json", str(path)],
+         "stream=duration,sample_rate:packet=size:packet_side_data=skip_samples",
+         "-of", "json", str(path)],
         check=True, capture_output=True, text=True).stdout
-    packets = json.loads(out)["packets"]
-    skip = pad = 0
-    for p in packets:
-        for side in p.get("side_data_list", []):
-            skip += int(side.get("skip_samples", 0))
-            pad += int(side.get("discard_padding", 0))
-    return len(packets), skip, pad
+    data = json.loads(out)
+    stream, packets = data["streams"][0], data["packets"]
+    skip = sum(int(side.get("skip_samples", 0))
+               for p in packets for side in p.get("side_data_list", []))
+    rate = int(stream["sample_rate"])
+    return len(packets), skip, round(float(stream["duration"]) * rate), rate
 
 
-def plan(count: int, skip: int, pad: int) -> tuple[int, int, int]:
+def plan(count: int, skip: int, content: int) -> tuple[int, int, int]:
     """(first packet kept, packets kept, samples the lap is off by)."""
-    content = count * FRAME - skip - pad
     first = skip // FRAME
     keep = min(count - first, round(content / FRAME))
     return first, keep, keep * FRAME - content
@@ -52,7 +55,8 @@ def main(argv: list[str]) -> int:
         print(f"{target} already exists", file=sys.stderr)
         return 2
     try:
-        first, keep, residue = plan(*audio_packets(source))
+        count, skip, content, rate = audio_layout(source)
+        first, keep, residue = plan(count, skip, content)
         if keep <= 0 or abs(residue) > MAX_RESIDUE:
             print(f"cannot cut the audio on a packet boundary (off by {residue} samples)", file=sys.stderr)
             return 1
@@ -61,11 +65,11 @@ def main(argv: list[str]) -> int:
              "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
              "-bsf:a", f"noise=drop='lt(n,{first})+gte(n,{first + keep})'",
              "-movflags", "+faststart", str(target)], check=True)
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as e:
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, IndexError) as e:
         print(f"cannot run: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
     print(f"wrote {target}: kept {keep} audio packets from #{first}, "
-          f"lap differs from the content by {residue} samples ({residue / 44.1:.2f} ms at 44.1 kHz)")
+          f"lap differs from the content by {residue} samples ({residue * 1000 / rate:.2f} ms)")
     return 0
 
 

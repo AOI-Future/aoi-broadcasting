@@ -25,12 +25,12 @@ make_loop_file = load("make_loop_file")
 class PlanTests(unittest.TestCase):
     def test_content_on_a_packet_boundary(self):
         # Numbers of the 90-minute recording used on CH2.
-        self.assertEqual(make_loop_file.plan(232562, 2112, 960), (2, 232559, 0))
+        self.assertEqual(make_loop_file.plan(232562, 2112, 232559 * 1024), (2, 232559, 0))
 
     def test_residue_is_at_most_half_a_packet(self):
         for pad in range(0, 1024, 100):
             with self.subTest(pad=pad):
-                first, keep, residue = make_loop_file.plan(1000, 1024, pad)
+                first, keep, residue = make_loop_file.plan(1000, 1024, 999 * 1024 - pad)
                 self.assertEqual(first, 1)
                 self.assertLessEqual(first + keep, 1000)
                 self.assertLessEqual(abs(residue), 512)
