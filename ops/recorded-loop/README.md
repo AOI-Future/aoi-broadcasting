@@ -255,19 +255,29 @@ D=/opt/suno-mcp/music_data/ch2/recorded; F=livecode-90min-v3-ch2-loop.mp4
 
 # 7-2 コードを取り込んでビルドする（復帰待ちの直しが main.py に入っている）。CH1 はビルドも作り直しもしない
 cd ~/services/aoi-broadcasting
-git pull --ff-only && ! docker image inspect aoi-broadcasting-ch2:before-seamless >/dev/null 2>&1 &&
-  docker tag aoi-broadcasting-ch2:latest aoi-broadcasting-ch2:before-seamless &&
-  docker compose build ch2 && echo 'OK: ビルドした'
+# 切り替え前のイメージに付ける名前は、最初の1回だけ付ける。失敗したら、直してからこの 7-2 をそのままやり直してよい
+if ! git pull --ff-only; then
+  echo '失敗: git pull。ビルドしていない'
+elif ! docker image inspect aoi-broadcasting-ch2:before-seamless >/dev/null 2>&1 &&
+  ! docker tag aoi-broadcasting-ch2:latest aoi-broadcasting-ch2:before-seamless; then
+  echo '失敗: 切り替え前のイメージを残せない。ビルドしていない'
+elif docker compose build ch2; then
+  echo 'OK: ビルドした'
+else
+  echo '失敗: ビルド。流れている配信は変わっていない'
+fi
 
 # 7-3 控えを取って設定を変え、2行が期待どおりで1行ずつのときに限り作り直す。ここで配信が十数秒切れる
-cp -pn .env.ch2 .env.ch2.bak-before-seamless
-sed -i -e 's/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4/' -e '/^RECORDED_LOOP_PLAYS=/d' .env.ch2
-printf '\nRECORDED_LOOP_PLAYS=112\n' >> .env.ch2
-if [ "$(grep -E '^RECORDED_LOOP_(FILE|PLAYS)=' .env.ch2)" = 'RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4
+if ! cp -p .env.ch2 .env.ch2.bak-before-seamless; then
+  echo '中止: 控えを取れない。.env.ch2 は変えていない'
+elif sed -i -e 's/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4/' -e '/^RECORDED_LOOP_PLAYS=/d' .env.ch2 &&
+  printf '\nRECORDED_LOOP_PLAYS=112\n' >> .env.ch2 &&
+  [ "$(grep -E '^RECORDED_LOOP_(FILE|PLAYS)=' .env.ch2)" = 'RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4
 RECORDED_LOOP_PLAYS=112' ]; then
   docker compose up -d --no-deps --force-recreate ch2 && echo 'OK: 切り替えた'
 else
-  echo '中止: .env.ch2 の収録ループの行が違う。コンテナは作り直していない'
+  cp -p .env.ch2.bak-before-seamless .env.ch2 &&   # 変えた行を残すと、監視が作り直したときに使われる
+    echo '中止: .env.ch2 の収録ループの行が違う。控えから戻した。コンテナは作り直していない'
 fi
 ```
 
