@@ -3,7 +3,11 @@
 
 nictia-studio's finish_loop.py measures the file that is going to be played
 (beat, dropouts, picture) and writes the proof ``<name>.gate.json`` next to it only
-when it passes. This checks that the proof is there and belongs to this very file.
+when it passes. This checks that the proof is there, belongs to this very file, and has
+what finish_loop.py writes: the measured values and the commit of the tool. A proof typed
+by hand with only a few fields, or made with uncommitted code, is refused.
+It is a guard against mistakes. There is no signature, so it cannot stop a proof that
+copies every field on purpose.
 
 Usage:
   python3 ops/recorded-loop/verify_proof.py rec-loop.mp4
@@ -12,8 +16,32 @@ Exit code: 0 = proven, 1 = no proof or it does not match, 2 = cannot run.
 """
 import hashlib
 import json
+import re
 import sys
+from datetime import datetime
 from pathlib import Path
+
+
+def gaps_in(data: dict, video: Path) -> str:
+    """What a proof written by finish_loop.py has and this one lacks. KeyError/TypeError if a field is missing."""
+    commit, measured = data["gate_commit"], data["measured"]
+    if commit.endswith("-dirty"):
+        return "証は、コミットしていない変更のある道具で作られている"
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return "証に照合の版（commit）が無い"
+    datetime.fromisoformat(data["checked_at"])
+    beat, picture = measured["beat"], measured["video"]
+    if not (beat["checked"] > 0 and picture["ticks"] > 0 and picture["frames"] == measured["frames_planned"] > 0
+            and beat["lost"] == 0 and measured["dropout"]["count"] == 0 and abs(measured["audio_over_ms"]) <= 5):
+        return "証の計測値が合格の値でない"
+    # A recording whose tempo changes is compared with its source, and its planned silence and black are limited
+    if any(k in measured for k in ("level", "source", "planned")):
+        planned = measured["planned"]
+        if measured["level"]["count"] != 0 or not all(0 <= planned[k]["share"] < 1 for k in ("dark", "gap")):
+            return "証の計測値が合格の値でない"
+    if data["bytes"] != video.stat().st_size:
+        return "大きさが証と違う"
+    return ""
 
 
 def problem(video: Path) -> str:
@@ -30,6 +58,12 @@ def problem(video: Path) -> str:
         return "証が合格になっていない"
     if name != video.name:
         return f"証は別の動画のもの: {name}"
+    try:
+        why = gaps_in(data, video)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        return f"証の項目が足りない: {e}（finish_loop.py で作り直す）"
+    if why:
+        return why
     actual = hashlib.sha256()
     with video.open("rb") as f:
         while block := f.read(1 << 20):
