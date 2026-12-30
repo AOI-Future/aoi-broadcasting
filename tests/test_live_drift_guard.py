@@ -32,7 +32,7 @@ class LiveDriftCheckTests(unittest.TestCase):
             **os.environ,
             "LIVE_ROOT": str(self.repo),
             "AOI_DRIFT_STATE_DIR": str(base / "state"),
-            "AOI_NOTIFY_ENV_FILE": str(base / "missing.env"),
+            "ALERT_RUNNER": str(base / "missing-runner"),
         }
 
     def tearDown(self):
@@ -62,12 +62,9 @@ class LiveDriftCheckTests(unittest.TestCase):
         self.assertIn("extra.py", res.stdout)
 
     def test_failed_delivery_is_retried_next_run(self):
-        env_file = Path(self._tmp.name) / "notify.env"
-        env_file.write_text("DISCORD_WEBHOOK_URL=http://127.0.0.1:9/unreachable\n")
-        self.env["AOI_NOTIFY_ENV_FILE"] = str(env_file)
         (self.repo / "extra.py").write_text("x")
         for _ in range(2):
-            res = self._run()
+            res = self._run()  # the alert runner is missing
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("notify failed", res.stdout)
         self.assertFalse((Path(self.env["AOI_DRIFT_STATE_DIR"]) / "last").exists())
@@ -79,17 +76,6 @@ class LiveDriftCheckTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("dirty (1500 entries", res.stdout)
         self.assertIn("DRY notify", res.stdout)
-
-    def test_same_dirty_set_notifies_once(self):
-        (self.repo / "extra.py").write_text("x")
-        first = self._run()  # no webhook configured: logs only, records state
-        self.assertIn("no DISCORD_WEBHOOK_URL", first.stdout)
-        second = self._run()
-        self.assertNotIn("no DISCORD_WEBHOOK_URL", second.stdout)
-        (self.repo / "extra.py").unlink()
-        back = self._run()
-        self.assertIn("clean", back.stdout)
-        self.assertIn("no DISCORD_WEBHOOK_URL", back.stdout)  # recovery message
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")

@@ -7,8 +7,10 @@
 # ops/automation/README.md "配信用フォルダの運用").
 #
 # Notifies Discord only when the dirty set changes (and once a day while it
-# stays dirty), plus once when the tree becomes clean again. A failed delivery
-# leaves the state untouched so the next hourly run retries.
+# stays dirty), plus once when the tree becomes clean again. If the alert runner
+# is missing or times out, the state stays untouched so the next hourly run
+# retries. The runner does not report a rejected webhook, so that case waits for
+# the daily reminder.
 #
 # Usage:
 #   bash ops/automation/live_drift_check.sh            # check + notify
@@ -18,7 +20,8 @@ set -euo pipefail
 
 LIVE_ROOT="${LIVE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 STATE_DIR="${AOI_DRIFT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/aoi-live-drift}"
-ENV_FILE="${AOI_NOTIFY_ENV_FILE:-$HOME/clawd/.env}"
+# Same delivery path as ops/watchdog.sh. The runner owns the webhook; this script never sees it.
+ALERT_RUNNER="${ALERT_RUNNER:-/home/shugo/ops/orca-fleet/bin/run-with-alert.sh}"
 REMIND_SEC="${AOI_DRIFT_REMIND_SEC:-86400}"
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
@@ -31,14 +34,8 @@ notify() {
     log "DRY notify: $msg"
     return 0
   fi
-  local url
-  url="$(grep '^DISCORD_WEBHOOK_URL=' "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
-  if [[ -z "$url" ]]; then
-    log "no DISCORD_WEBHOOK_URL; message only logged"
-    return 0
-  fi
-  if python3 -c 'import json,sys; print(json.dumps({"content": sys.argv[1]}))' "$msg" \
-      | curl -fsS -m 15 -H 'Content-Type: application/json' -d @- "$url" >/dev/null 2>&1; then
+  if [[ -x "$ALERT_RUNNER" ]] \
+      && timeout 30 "$ALERT_RUNNER" aoi-live-drift printf '%s\n' "$msg" </dev/null >/dev/null 2>&1; then
     return 0
   fi
   log "notify failed; state not updated so the next run retries"
@@ -78,7 +75,8 @@ printf '%s\n' "$porcelain"
 
 if [[ "$sig" != "$prev_sig" ]] || (( now - ${prev_ts:-0} >= REMIND_SEC )); then
   # sed reads all input (head would close the pipe early -> SIGPIPE under pipefail)
-  sample="$(printf '%s\n' "$porcelain" | sed -n '1,10p')"
+  # Short lines keep the message inside the runner's 1600-byte limit.
+  sample="$(printf '%s\n' "$porcelain" | sed -n '1,10p' | cut -c1-120)"
   notify "⚠️ **aoi-broadcasting**: 配信用フォルダ（${LIVE_ROOT}）に git 外の変更が ${count} 件あります。緊急の直接修正なら、その日のうちに PR にしてください。
 \`\`\`
 ${sample}
