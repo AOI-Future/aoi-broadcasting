@@ -158,6 +158,42 @@ class RecreateCh2Tests(unittest.TestCase):
         self.assertIn(f"--unit={NET}", net)
         self.assertTrue(net.endswith(f"systemctl --user start {TIMER}"), net)
 
+    def without_proof(self, text):
+        """2本目が流れている今と同じ形。証は無く、証を見る道具を呼べばすぐ失敗する。"""
+        self.set_env(text)
+        self.assertFalse(list(self.repo.rglob("*.gate.json")))
+        python = self.state.parent / "bin" / "python3"
+        python.write_text('#!/bin/bash\necho "python3 $*" >> "$S/calls"\nexit 1\n')
+        python.chmod(0o755)
+
+    def test_the_video_on_air_without_a_proof_can_be_recreated(self):
+        now = "RECORDED_LOOP_FILE=livecode-90min-vol2-ch2-loop.mp4\nRECORDED_LOOP_PLAYS=112\n"
+        self.without_proof(now)
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertTrue(self.has("recreating"))
+        self.assertTrue(self.has("timer"))
+        self.assertEqual(self.env_now(), now)
+        self.assertFalse([c for c in self.calls() if c.startswith("python3")])
+
+    def test_going_back_in_the_readme_needs_no_proof(self):
+        """README「戻す」のコマンドをそのまま動かす。"""
+        text = (ROOT / "ops" / "recorded-loop" / "README.md").read_text(encoding="utf-8")
+        steps = text.split("\n### 戻す\n")[1].split("```bash\n")[1].split("```")[0]
+        sed = shutil.which("gsed") or shutil.which("sed")
+        if subprocess.run([sed, "--version"], capture_output=True).returncode:
+            self.skipTest("GNU sed が無い")
+        (self.state.parent / "bin" / "sed").symlink_to(sed)
+        home = self.state.parent / "home"
+        (home / "services").mkdir(parents=True)
+        (home / "services" / "aoi-broadcasting").symlink_to(self.repo)
+        self.without_proof("X=1\nRECORDED_LOOP_FILE=livecode-90min-vol2-ch2-loop.mp4\nRECORDED_LOOP_PLAYS=112\n")
+        res = subprocess.run(["bash", "-c", steps], env={**self.env, "HOME": str(home)}, capture_output=True, text=True, timeout=30)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue(self.has("recreating"))
+        self.assertTrue(self.has("timer"))
+        self.assertEqual(self.env_now(), "X=1\nRECORDED_LOOP_FILE=livecode-90min-v3-ch2.mp4\n")
+        self.assertFalse([c for c in self.calls() if c.startswith("python3")])
+
 
 class RestoreEnvTests(RecreateCh2Tests):
     """上の試験はそのまま、RESTORE_ENV を付けても通る。"""
