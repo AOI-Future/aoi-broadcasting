@@ -21,6 +21,10 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+# Planned black (dark) and silence (gap): the same limits as seam_gate.py of nictia-studio
+MAX_PLANNED_S = 2.0
+MAX_PLANNED_SHARE = 0.02
+
 
 def gaps_in(data: dict, video: Path) -> str:
     """What a proof written by finish_loop.py has and this one lacks. KeyError/TypeError if a field is missing."""
@@ -37,8 +41,11 @@ def gaps_in(data: dict, video: Path) -> str:
     # A recording whose tempo changes is compared with its source, and its planned silence and black are limited
     if any(k in measured for k in ("level", "source", "planned")):
         planned = measured["planned"]
-        if measured["level"]["count"] != 0 or not all(0 <= planned[k]["share"] < 1 for k in ("dark", "gap")):
+        if measured["level"]["count"] != 0:
             return "証の計測値が合格の値でない"
+        for name in ("dark", "gap"):
+            if not (0 <= planned[name]["longest_s"] <= MAX_PLANNED_S and 0 <= planned[name]["share"] <= MAX_PLANNED_SHARE):
+                return f"証の {name}（わざとの黒・無音）が多すぎる。上限は1か所 {MAX_PLANNED_S}秒、1周の {MAX_PLANNED_SHARE:.0%}"
     if data["bytes"] != video.stat().st_size:
         return "大きさが証と違う"
     return ""
