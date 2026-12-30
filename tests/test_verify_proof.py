@@ -73,6 +73,18 @@ class VerifyProofTests(unittest.TestCase):
         self.write(**self.measured(level=level, source={}))
         self.check(1, "planned")
 
+    def test_planned_black_and_silence_are_limited(self):
+        ok = {"count": 40, "total_s": 26.67, "longest_s": 1.755, "share": 0.0049}
+        for change, code in (({"longest_s": 2.0, "share": 0.02}, 0), ({"longest_s": 2.001}, 1), ({"share": 0.0201}, 1), ({"longest_s": 90, "share": 0.9}, 1),
+                             ({"share": -1}, 1), ({"longest_s": float("nan")}, 1), ({"share": float("nan")}, 1)):
+            for name in ("dark", "gap"):
+                with self.subTest(name=name, change=change):
+                    self.write(**self.measured(level={"count": 0}, source={}, planned={"dark": ok, "gap": ok, name: {**ok, **change}}))
+                    self.check(code, "多すぎる" if code else "")
+        without = {k: v for k, v in ok.items() if k != "longest_s"}
+        self.write(**self.measured(level={"count": 0}, source={}, planned={"dark": without, "gap": ok}))
+        self.check(1, "longest_s")
+
     def test_size_is_different(self):
         self.write(bytes=1)
         self.check(1, "大きさ")
