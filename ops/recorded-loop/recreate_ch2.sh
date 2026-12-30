@@ -5,8 +5,10 @@
 # （後の2つは unhealthy のときだけ動くので、作り直しでは動かない）。
 #
 # Usage: bash ops/recorded-loop/recreate_ch2.sh [docker compose up に足す引数。例: --no-build]
+# RESTORE_ENV=<控え> を付けると、コンテナに触る前に終わったとき（中断も含む）、見張りを戻す前に .env.ch2 を控えから戻す。
+#   戻さないと、新しい設定だけが残り、次に見張りが作り直したときに使われる。
 # 終了コード: 0=作り直して見張りも戻した
-#             1=作り直しに失敗した、または見張りを戻せなかった（要確認）
+#             1=作り直しに失敗した、または見張りか設定を戻せなかった（要確認）
 #             2=始めていない（コンテナには触っていない）
 set -uo pipefail
 
@@ -19,11 +21,23 @@ IDLE_TRIES="${IDLE_TRIES:-60}"   # 動いている最中の見張りを待つ回
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
 sc() { systemctl --user "$@"; }
 
-# 見張りを戻し、動いていることを確かめてから予約を消す。戻せなければ予約は残す
-restore() {
+touched=0   # コンテナの作り直しを始めたか
+paused=0    # 見張りを止めにいったか
+
+finish() {
     local rc=$?
     trap - EXIT
     trap '' HUP INT TERM   # 戻している途中では止まらない
+    if [ "$touched" -eq 0 ] && [ -n "${RESTORE_ENV:-}" ]; then
+        if cp -p "$RESTORE_ENV" .env.ch2; then
+            echo "設定を控えから戻した"
+        else
+            echo "失敗: 設定を控えから戻せない。手で戻す: cp -p $RESTORE_ENV .env.ch2" >&2
+            rc=1
+        fi
+    fi
+    [ "$paused" -eq 1 ] || exit "$rc"
+    # 見張りを戻し、動いていることを確かめてから予約を消す。戻せなければ予約は残す
     if sc start "$TIMER" && sc is-active --quiet "$TIMER"; then
         sc stop "$NET.timer" 2>/dev/null
         echo "OK: CH2 の見張りを戻した"
@@ -33,6 +47,9 @@ restore() {
     fi
     exit "$rc"
 }
+
+trap finish EXIT
+trap '[ "$touched" -eq 1 ] && exit 1; echo "中断: コンテナは作り直していない" >&2; exit 2' HUP INT TERM
 
 if ! sc is-enabled --quiet "$TIMER"; then
     echo "中止: $TIMER が有効でない。見張りの動かし方を先に確かめる" >&2
@@ -46,8 +63,7 @@ if ! systemd-run --user --quiet --collect --unit="$NET" --on-active="$NET_AFTER"
     echo "中止: 見張りを戻す予約ができない" >&2
     exit 2
 fi
-trap restore EXIT
-trap 'exit 1' HUP INT TERM
+paused=1
 if ! sc stop "$TIMER"; then
     echo "中止: 見張りを止められない" >&2
     exit 2
@@ -64,6 +80,7 @@ while state=$(sc show -p ActiveState --value "$SERVICE"); [ "$state" != inactive
     sleep 2
 done
 
+touched=1
 if docker compose up -d --no-deps --force-recreate "$@" ch2; then
     echo "OK: CH2 を作り直した"
 else

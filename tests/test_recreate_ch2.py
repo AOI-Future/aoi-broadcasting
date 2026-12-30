@@ -21,7 +21,7 @@ shift
 case "$1 $2" in
   "is-enabled --quiet") [ ! -e "$S/disabled" ] ;;
   "is-active --quiet") [ -e "$S/timer" ] ;;
-  "start aoi-broadcasting-watchdog@ch2.timer") [ ! -e "$S/start-fails" ] && touch "$S/timer" ;;
+  "start aoi-broadcasting-watchdog@ch2.timer") cat .env.ch2 > "$S/env-at-start"; [ ! -e "$S/start-fails" ] && touch "$S/timer" ;;
   "stop aoi-broadcasting-watchdog@ch2.timer") [ ! -e "$S/stop-fails" ] && rm -f "$S/timer" ;;
   "stop aoi-ch2-watchdog-restore.timer") rm -f "$S/net" ;;
   "show -p")
@@ -61,12 +61,21 @@ class RecreateCh2Tests(unittest.TestCase):
         folder = root / "repo" / "ops" / "recorded-loop"
         folder.mkdir(parents=True)
         self.script = shutil.copy(ROOT / "ops" / "recorded-loop" / "recreate_ch2.sh", folder)
+        self.repo = root / "repo"
+        self.set_env("new")
+        (self.repo / "backup").write_text("old")
         self.env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "S": str(self.state), "IDLE_TRIES": "3"}
 
     def run_script(self, *flags, args=()):
         for flag in flags:
             (self.state / flag).touch()
         return subprocess.run(["bash", self.script, *args], env=self.env, capture_output=True, text=True, timeout=30)
+
+    def set_env(self, text):
+        (self.repo / ".env.ch2").write_text(text)
+
+    def env_now(self):
+        return (self.repo / ".env.ch2").read_text()
 
     def calls(self):
         return (self.state / "calls").read_text().splitlines()
@@ -148,6 +157,53 @@ class RecreateCh2Tests(unittest.TestCase):
         net = next(c for c in self.calls() if c.startswith("systemd-run"))
         self.assertIn(f"--unit={NET}", net)
         self.assertTrue(net.endswith(f"systemctl --user start {TIMER}"), net)
+
+
+class RestoreEnvTests(RecreateCh2Tests):
+    """上の試験はそのまま、RESTORE_ENV を付けても通る。"""
+
+    def setUp(self):
+        super().setUp()
+        self.env["RESTORE_ENV"] = "backup"
+
+    def test_new_settings_stay_once_the_container_is_touched(self):
+        for flag, code in ((None, 0), ("up-fails", 1)):
+            with self.subTest(flag):
+                self.assertEqual(self.run_script(*filter(None, [flag])).returncode, code)
+                self.assertEqual(self.env_now(), "new")
+
+    def test_settings_come_back_when_not_started(self):
+        for flag in ("disabled", "net-fails", "stop-fails"):
+            with self.subTest(flag):
+                self.set_env("new")
+                self.assertEqual(self.run_script(flag).returncode, 2)
+                self.assertEqual(self.env_now(), "old")
+                (self.state / flag).unlink()
+
+    def test_settings_come_back_before_the_watcher_when_interrupted_while_waiting(self):
+        (self.state / "busy").write_text("99")
+        (self.state / "slow").touch()
+        proc = subprocess.Popen(["bash", self.script], env=self.env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 15
+        while not (self.has("calls") and any("show" in c for c in self.calls())) and time.time() < deadline:
+            time.sleep(0.02)
+        proc.send_signal(signal.SIGHUP)
+        self.assertEqual(proc.wait(timeout=15), 2)
+        self.assertFalse(self.has("recreating"))
+        self.assertTrue(self.has("timer"))
+        self.assertEqual(self.env_now(), "old")
+        self.assertEqual(self.env_at_start(), "old")
+
+    def env_at_start(self):
+        return (self.state / "env-at-start").read_text()
+
+    def test_missing_backup_is_reported(self):
+        self.env["RESTORE_ENV"] = "nothing"
+        res = self.run_script("net-fails")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("手で戻す", res.stderr)
+        self.assertEqual(self.env_now(), "new")
 
 
 if __name__ == "__main__":

@@ -274,12 +274,12 @@ elif sed -i -e 's/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=livecode-90min-v3-ch
   printf '\nRECORDED_LOOP_PLAYS=112\n' >> .env.ch2 &&
   [ "$(grep -E '^RECORDED_LOOP_(FILE|PLAYS)=' .env.ch2)" = 'RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4
 RECORDED_LOOP_PLAYS=112' ]; then
-  bash ops/recorded-loop/recreate_ch2.sh   # この間だけ CH2 の見張りを止め、終わったら戻す
-  case $? in
-    0) echo 'OK: 切り替えた' ;;
-    2) cp -p .env.ch2.bak-before-seamless .env.ch2 && echo '中止: 作り直しを始めていない。設定は控えから戻した' ;;
-    *) echo '失敗: 上の行を見る。配信と見張りの状態を先に確かめる' ;;
-  esac
+  # この間だけ CH2 の見張りを止め、終わったら戻す。作り直す前に終われば、設定も控えから戻る
+  if RESTORE_ENV=.env.ch2.bak-before-seamless bash ops/recorded-loop/recreate_ch2.sh; then
+    echo 'OK: 切り替えた'
+  else
+    echo '失敗: 上の行を見る。配信と見張りの状態を先に確かめる'
+  fi
 else
   cp -p .env.ch2.bak-before-seamless .env.ch2 &&   # 変えた行を残すと、監視が作り直したときに使われる
     echo '中止: .env.ch2 の収録ループの行が違う。控えから戻した。コンテナは作り直していない'
@@ -290,6 +290,7 @@ fi
 
 - 成功、失敗、途中の中断のどれでも、終わるときに見張りを戻し、動いていることを確かめる。スクリプトごと消えても、15分後に戻す予約が残る。端末が再起動したときは、timer が有効のままなので自動で動く
 - 見張りが動いている最中なら、終わるまで最大2分待つ。終わらなければ、コンテナに触らず終了コード 2 で止まる。急いで戻したいときだけ、`docker compose up -d --no-deps --force-recreate ch2` を直接使う（誤った通知が1度出ることがある）
+- `RESTORE_ENV` に控えを渡すと、コンテナに触る前に終わったとき（途中の中断も含む）、`.env.ch2` を控えから戻してから見張りを動かす。強制終了（SIGKILL）のときだけは戻らないので、手で戻す
 - CH1 の見張りは止めない
 
 ### 反映後の確認
