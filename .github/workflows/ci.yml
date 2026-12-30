@@ -41,5 +41,5 @@ jobs:
       - name: Install ffmpeg
         run: apt-get update && apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -1
 
-      - name: Seam and recorded-loop tests
-        run: python -m unittest tests.test_seam tests.test_recorded_loop tests.test_check_recording
+      - name: Seam, recorded-loop and popularity-log tests
+        run: python -m unittest tests.test_seam tests.test_recorded_loop tests.test_check_recording tests.test_popularity
