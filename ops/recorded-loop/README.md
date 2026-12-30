@@ -233,6 +233,8 @@ python3 ops/recorded-loop/check_recording.py livecode-90min-v3-ch2-loop.mp4
 python3 ops/recorded-loop/seam_test.py livecode-90min-v3-ch2-loop.mp4 --plays 3 --burst 5340 --seconds 240
 ```
 
+`check_recording.py` は形式だけを見る。拍のずれ・音の途切れ・映像の飛びは、収録側の nictia-studio の `tools/livecode/recording/seam_gate.py` で、この `-loop.mp4` そのものを測る（手順は同じ場所の `MAC-MINI.md`）。合格するまで反映しない。
+
 **回数は、合計が7日になる数にする**（90分なら 112）。合計は20日を超えない。送信の時刻は 32 ビットのミリ秒で、24.8 日を過ぎると壊れる（手元で再現した）。回数が終わると今までどおり約6秒切れて、頭から始まる。
 
 配信先が1つのチャンネル（CH2 は YouTube だけ）で使う。接続が切れると ffmpeg がすぐ終わり、`main.py` が5秒後につなぎ直して頭から流す。60秒以上流れたあとの切断なら、何度目でも待ちは5秒。すぐ終わる失敗が続くときだけ 10、20、40、60 秒と延びる。配信先が2つ以上だと、片方だけ切れたときに ffmpeg が終わらず、残りの回数が終わるまで戻らない。
@@ -274,12 +276,12 @@ elif sed -i -e 's/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=livecode-90min-v3-ch
   printf '\nRECORDED_LOOP_PLAYS=112\n' >> .env.ch2 &&
   [ "$(grep -E '^RECORDED_LOOP_(FILE|PLAYS)=' .env.ch2)" = 'RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4
 RECORDED_LOOP_PLAYS=112' ]; then
-  bash ops/recorded-loop/recreate_ch2.sh   # この間だけ CH2 の見張りを止め、終わったら戻す
-  case $? in
-    0) echo 'OK: 切り替えた' ;;
-    2) cp -p .env.ch2.bak-before-seamless .env.ch2 && echo '中止: 作り直しを始めていない。設定は控えから戻した' ;;
-    *) echo '失敗: 上の行を見る。配信と見張りの状態を先に確かめる' ;;
-  esac
+  # この間だけ CH2 の見張りを止め、終わったら戻す。作り直す前に終われば、設定も控えから戻る
+  if RESTORE_ENV=.env.ch2.bak-before-seamless bash ops/recorded-loop/recreate_ch2.sh; then
+    echo 'OK: 切り替えた'
+  else
+    echo '失敗: 上の行を見る。配信と見張りの状態を先に確かめる'
+  fi
 else
   cp -p .env.ch2.bak-before-seamless .env.ch2 &&   # 変えた行を残すと、監視が作り直したときに使われる
     echo '中止: .env.ch2 の収録ループの行が違う。控えから戻した。コンテナは作り直していない'
@@ -290,6 +292,7 @@ fi
 
 - 成功、失敗、途中の中断のどれでも、終わるときに見張りを戻し、動いていることを確かめる。スクリプトごと消えても、15分後に戻す予約が残る。端末が再起動したときは、timer が有効のままなので自動で動く
 - 見張りが動いている最中なら、終わるまで最大2分待つ。終わらなければ、コンテナに触らず終了コード 2 で止まる。急いで戻したいときだけ、`docker compose up -d --no-deps --force-recreate ch2` を直接使う（誤った通知が1度出ることがある）
+- `RESTORE_ENV` に控えを渡すと、コンテナに触る前に終わったとき（途中の中断も含む）、`.env.ch2` を控えから戻してから見張りを動かす。強制終了（SIGKILL）のときだけは戻らないので、手で戻す。控えが無いか読めないときは、始めずに終了コード 2 で止まる
 - CH1 の見張りは止めない
 
 ### 反映後の確認
