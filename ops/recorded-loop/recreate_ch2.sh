@@ -27,11 +27,13 @@ paused=0    # 見張りを止めにいったか
 finish() {
     local rc=$?
     trap - EXIT
-    trap '' HUP INT TERM   # 戻している途中では止まらない
+    trap '' HUP INT TERM PIPE   # 戻している途中では止まらない。出力先が先に閉じても続ける
     if [ "$touched" -eq 0 ] && [ -n "${RESTORE_ENV:-}" ]; then
-        if cp -p "$RESTORE_ENV" .env.ch2; then
+        # 隣に写してから置き換える。写しかけで失敗しても、今の .env.ch2 は壊れない
+        if cp -p "$RESTORE_ENV" .env.ch2.restoring && mv -f .env.ch2.restoring .env.ch2; then
             echo "設定を控えから戻した"
         else
+            rm -f .env.ch2.restoring
             echo "失敗: 設定を控えから戻せない。手で戻す: cp -p $RESTORE_ENV .env.ch2" >&2
             rc=1
         fi
@@ -48,6 +50,10 @@ finish() {
     exit "$rc"
 }
 
+if [ -n "${RESTORE_ENV:-}" ] && { [ ! -s "$RESTORE_ENV" ] || [ ! -r "$RESTORE_ENV" ]; }; then
+    echo "中止: 控えが無いか、読めない: $RESTORE_ENV" >&2
+    exit 2
+fi
 trap finish EXIT
 trap '[ "$touched" -eq 1 ] && exit 1; echo "中断: コンテナは作り直していない" >&2; exit 2' HUP INT TERM
 

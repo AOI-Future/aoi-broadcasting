@@ -198,12 +198,39 @@ class RestoreEnvTests(RecreateCh2Tests):
     def env_at_start(self):
         return (self.state / "env-at-start").read_text()
 
-    def test_missing_backup_is_reported(self):
-        self.env["RESTORE_ENV"] = "nothing"
+    def test_not_started_without_a_usable_backup(self):
+        (self.repo / "empty").touch()
+        for name in ("nothing", "empty"):
+            with self.subTest(name):
+                self.env["RESTORE_ENV"] = name
+                self.assertEqual(self.run_script().returncode, 2)
+                self.assertFalse(self.has("calls"))
+                self.assertEqual(self.env_now(), "new")
+
+    def test_settings_survive_a_failed_copy(self):
+        cp = self.state.parent / "bin" / "cp"
+        cp.write_text('#!/bin/bash\n: > "${@: -1}"\nexit 1\n')
+        cp.chmod(0o755)
         res = self.run_script("net-fails")
         self.assertEqual(res.returncode, 1)
         self.assertIn("手で戻す", res.stderr)
         self.assertEqual(self.env_now(), "new")
+        self.assertFalse((self.repo / ".env.ch2.restoring").exists())
+
+    def test_watcher_comes_back_when_the_output_is_closed(self):
+        (self.state / "busy").write_text("99")
+        (self.state / "slow").touch()
+        proc = subprocess.Popen(["bash", self.script], env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        deadline = time.time() + 15
+        while not (self.has("calls") and any("show" in c for c in self.calls())) and time.time() < deadline:
+            time.sleep(0.02)
+        proc.stdout.close()
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=15)
+        self.assertTrue(self.has("timer"))
+        self.assertFalse(self.has("net"))
+        self.assertEqual(self.env_now(), "old")
 
 
 if __name__ == "__main__":
