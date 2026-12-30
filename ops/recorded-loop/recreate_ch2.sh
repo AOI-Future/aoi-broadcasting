@@ -7,6 +7,7 @@
 # Usage: bash ops/recorded-loop/recreate_ch2.sh [docker compose up に足す引数。例: --no-build]
 # RESTORE_ENV=<控え> を付けると、コンテナに触る前に終わったとき（中断も含む）、見張りを戻す前に .env.ch2 を控えから戻す。
 #   戻さないと、新しい設定だけが残り、次に見張りが作り直したときに使われる。
+# PROOF_CHECKED=1 は、流す動画の合格の証を先に確かめた README 7-3 だけが付ける。無ければ警告を出す（止めはしない）。
 # 終了コード: 0=作り直して見張りも戻した
 #             1=作り直しに失敗した、または見張りか設定を戻せなかった（要確認）
 #             2=始めていない（コンテナには触っていない）
@@ -53,6 +54,11 @@ finish() {
 if [ -n "${RESTORE_ENV:-}" ] && { [ ! -s "$RESTORE_ENV" ] || [ ! -r "$RESTORE_ENV" ]; }; then
     echo "中止: 控えが無いか、読めない: $RESTORE_ENV" >&2
     exit 2
+fi
+# 証を見るのは README 7-3 だけ。直接動かしたときは、確かめていないことを知らせる。急いで戻すこともあるので止めない
+video=$(sed -n 's/^RECORDED_LOOP_FILE=//p' .env.ch2 2>/dev/null | tail -n 1)
+if [ -n "$video" ] && [ "${PROOF_CHECKED:-}" != 1 ]; then
+    echo "警告: 流す動画の合格の証を見ていない: ${video}。確かめるには: python3 ops/recorded-loop/verify_proof.py <置き場所>/${video}" >&2
 fi
 trap finish EXIT
 trap '[ "$touched" -eq 1 ] && exit 1; echo "中断: コンテナは作り直していない" >&2; exit 2' HUP INT TERM

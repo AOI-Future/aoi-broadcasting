@@ -224,16 +224,14 @@ All drum samples were synthesized by NICTIA.
 
 既定（`RECORDED_LOOP_PLAYS=1`）は1周ごとに ffmpeg を起動し直すので、送信が約6秒切れる。回数を増やすと、1本の接続のまま頭に戻る。切断のあとの待ちを直した `main.py` が要るので、初回はビルドする。
 
-**ファイルを1つ作り直す。** AAC の頭には、プレーヤーが読み飛ばす助走（と末尾の詰め物）がある。`-c copy` はそれも送るので、そのまま繰り返すと継ぎ目ごとに約70ミリ秒の余分な音が挟まる。`make_loop_file.py` はその数パケットだけを除く（映像と残りの音は同じデータ）。
+**ファイルを1つ作り直す。** AAC の頭には、プレーヤーが読み飛ばす助走（と末尾の詰め物）がある。`-c copy` はそれも送るので、そのまま繰り返すと継ぎ目ごとに約70ミリ秒の余分な音が挟まる。`make_loop_file.py` はその数パケットだけを除く（映像と残りの音は同じデータ）。手では呼ばず、nictia-studio の `finish_loop.py` に任せる（`finish_mix.py --target ch2` が最後に呼ぶ）。この道具で `-loop.mp4` を作り、形式と、拍のずれ・音の途切れ・映像の飛びを測り、合格したときだけ配信用の名前にして、証 `<名前>-loop.mp4.gate.json` を隣に残す。
 
 ```bash
-python3 ops/recorded-loop/make_loop_file.py livecode-90min-v3-ch2.mp4 livecode-90min-v3-ch2-loop.mp4
-python3 ops/recorded-loop/check_recording.py livecode-90min-v3-ch2-loop.mp4
 # 自分の中の受け口に送り、継ぎ目を測る。配信先には送らない。89分までは早送りし、継ぎ目は実時間でまたぐ
-python3 ops/recorded-loop/seam_test.py livecode-90min-v3-ch2-loop.mp4 --plays 3 --burst 5340 --seconds 240
+python3 ops/recorded-loop/seam_test.py livecode-90min-vol2-ch2-loop.mp4 --plays 3 --burst 5340 --seconds 240
 ```
 
-`check_recording.py` は形式だけを見る。拍のずれ・音の途切れ・映像の飛びは、収録側の nictia-studio の `tools/livecode/recording/seam_gate.py` で、この `-loop.mp4` そのものを測る（手順は同じ場所の `MAC-MINI.md`）。合格するまで反映しない。
+反映するのは、証があり、sha256 が合う動画だけにする（`verify_proof.py` が確かめる）。証は動画と一緒に転送する。証を手で書かない。
 
 **回数は、合計が7日になる数にする**（90分なら 112）。合計は20日を超えない。送信の時刻は 32 ビットのミリ秒で、24.8 日を過ぎると壊れる（手元で再現した）。回数が終わると今までどおり約6秒切れて、頭から始まる。
 
@@ -246,14 +244,14 @@ python3 ops/recorded-loop/seam_test.py livecode-90min-v3-ch2-loop.mp4 --plays 3 
 上から順に行い、`OK` が出なければそこで止める。`docker logs` と `.env.ch2` をそのまま表示しない（配信キーが入っている）。
 
 ```bash
-# 7-1 ファイルを置く（staging へ転送済みのもの）。同名があれば上書きしない
-cat > /tmp/loop.sha256 <<'EOF'
-fa484d43fd22cb311acf44135120434798e00534fc5a0771449c64bcbef51aca  livecode-90min-v3-ch2-loop.mp4
-EOF
-D=/opt/suno-mcp/music_data/ch2/recorded; F=livecode-90min-v3-ch2-loop.mp4
-(cd /home/shugo/nictia-staging && sha256sum -c /tmp/loop.sha256) && test ! -e $D/$F &&
-  mv -n /home/shugo/nictia-staging/$F $D/ && chmod 644 $D/$F &&
-  (cd $D && sha256sum -c /tmp/loop.sha256) && echo 'OK: 置いた'
+# 7-1 ファイルと証を置く（どちらも staging へ転送済みのもの）。証が無いか sha256 が違えば置かない。同名があれば上書きしない
+F=livecode-90min-vol2-ch2-loop.mp4   # 反映する動画。7-3 でも使う
+D=/opt/suno-mcp/music_data/ch2/recorded; S=/home/shugo/nictia-staging; P=$F.gate.json
+git -C ~/services/aoi-broadcasting fetch origin main &&
+  git -C ~/services/aoi-broadcasting show origin/main:ops/recorded-loop/verify_proof.py > /tmp/verify_proof.py &&
+  python3 /tmp/verify_proof.py "$S/$F" && test ! -e "$D/$F" && test ! -e "$D/$P" &&
+  mv -n "$S/$P" "$S/$F" "$D/" && chmod 644 "$D/$F" "$D/$P" &&
+  python3 /tmp/verify_proof.py "$D/$F" && echo 'OK: 置いた'
 
 # 7-2 コードを取り込んでビルドする（復帰待ちの直しが main.py に入っている）。CH1 はビルドも作り直しもしない
 cd ~/services/aoi-broadcasting
@@ -269,15 +267,17 @@ else
   echo '失敗: ビルド。流れている配信は変わっていない'
 fi
 
-# 7-3 控えを取って設定を変え、2行が期待どおりで1行ずつのときに限り作り直す。ここで配信が十数秒切れる
-if ! cp -p .env.ch2 .env.ch2.bak-before-seamless; then
+# 7-3 証をもう一度確かめ、控えを取って設定を変え、2行が期待どおりで1行ずつのときに限り作り直す。ここで配信が十数秒切れる
+if ! python3 ops/recorded-loop/verify_proof.py "${D:?7-1 の F と D を先に入れる}/${F:?}"; then
+  echo '中止: 証と合わない。.env.ch2 は変えていない'
+elif ! cp -p .env.ch2 .env.ch2.bak-before-seamless; then
   echo '中止: 控えを取れない。.env.ch2 は変えていない'
-elif sed -i -e 's/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4/' -e '/^RECORDED_LOOP_PLAYS=/d' .env.ch2 &&
+elif sed -i -e "s/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=$F/" -e '/^RECORDED_LOOP_PLAYS=/d' .env.ch2 &&
   printf '\nRECORDED_LOOP_PLAYS=112\n' >> .env.ch2 &&
-  [ "$(grep -E '^RECORDED_LOOP_(FILE|PLAYS)=' .env.ch2)" = 'RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4
-RECORDED_LOOP_PLAYS=112' ]; then
+  [ "$(grep -E '^RECORDED_LOOP_(FILE|PLAYS)=' .env.ch2)" = "RECORDED_LOOP_FILE=$F
+RECORDED_LOOP_PLAYS=112" ]; then
   # この間だけ CH2 の見張りを止め、終わったら戻す。作り直す前に終われば、設定も控えから戻る
-  if RESTORE_ENV=.env.ch2.bak-before-seamless bash ops/recorded-loop/recreate_ch2.sh; then
+  if PROOF_CHECKED=1 RESTORE_ENV=.env.ch2.bak-before-seamless bash ops/recorded-loop/recreate_ch2.sh; then
     echo 'OK: 切り替えた'
   else
     echo '失敗: 上の行を見る。配信と見張りの状態を先に確かめる'
@@ -293,12 +293,13 @@ fi
 - 成功、失敗、途中の中断のどれでも、終わるときに見張りを戻し、動いていることを確かめる。スクリプトごと消えても、15分後に戻す予約が残る。端末が再起動したときは、timer が有効のままなので自動で動く
 - 見張りが動いている最中なら、終わるまで最大2分待つ。終わらなければ、コンテナに触らず終了コード 2 で止まる。急いで戻したいときだけ、`docker compose up -d --no-deps --force-recreate ch2` を直接使う（誤った通知が1度出ることがある）
 - `RESTORE_ENV` に控えを渡すと、コンテナに触る前に終わったとき（途中の中断も含む）、`.env.ch2` を控えから戻してから見張りを動かす。強制終了（SIGKILL）のときだけは戻らないので、手で戻す。控えが無いか読めないときは、始めずに終了コード 2 で止まる
+- 直接動かすと、流す動画の合格の証を見ていないと警告を出す（止めない）。7-3 は証を確かめてから `PROOF_CHECKED=1` を付けて呼ぶ。手では付けない
 - CH1 の見張りは止めない
 
 ### 反映後の確認
 
 ```bash
-# 直後: 「Recorded loop: livecode-90min-v3-ch2-loop.mp4 (112 play(s) per run)」が出て、ERROR が出ないこと
+# 直後: 「Recorded loop: <反映した動画> (112 play(s) per run)」が出て、ERROR が出ないこと
 docker logs --since 5m aoi-broadcasting-ch2 2>&1 | grep -v rtmp | grep -E 'Recorded loop|ERROR|exited'
 # CH2 の見張りが動いていること（active と出る）
 systemctl --user is-active aoi-broadcasting-watchdog@ch2.timer
@@ -310,6 +311,8 @@ docker inspect -f '{{.Name}} {{.State.Health.Status}} {{.State.StartedAt}}' aoi-
 - 約95分後: 上の1つ目を `--since 100m` でもう一度。最初の `Recorded loop` だけで `exited` が無ければ、送信をつないだまま頭に戻っている。視聴画面で時計が頭に戻り、流れ続けていることも見る
 
 ### 戻す
+
+前に流していた動画へ戻すときは、証を求めない（証を残し始める前の動画には無い）。下は1本目へ戻す例。1本目は 17分15秒から約22こま止まるので、急いで戻すときだけに使う。
 
 ```bash
 cd ~/services/aoi-broadcasting
