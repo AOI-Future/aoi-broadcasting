@@ -924,7 +924,9 @@ def main() -> None:
                 failed_start = ran_for < RECORDED_SHORT_RUN_SEC
                 recorded_failures = recorded_failures + 1 if failed_start else 0
                 if recorded_failures < RECORDED_MAX_FAILURES:
-                    if rc == 0 and not failed_start:
+                    # A connection lost after a long run is not a repeated failure:
+                    # one run can last days, so rc == 0 is too rare to wait for.
+                    if not failed_start:
                         restart_delay = RESTART_DELAY
                     else:
                         restart_delay = min(restart_delay * 2, MAX_RESTART_DELAY)

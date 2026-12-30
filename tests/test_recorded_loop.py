@@ -290,7 +290,7 @@ class RecordedMainLoopTests(RecordedLoopBase):
                 self.assertEqual(normalize.call_count, calls)
 
     def test_failures_back_off(self):
-        self.patch(RESTART_DELAY=5, MAX_RESTART_DELAY=15)
+        self.patch(RESTART_DELAY=5, MAX_RESTART_DELAY=15, RECORDED_SHORT_RUN_SEC=60)
         with self.probe(H264_AAC):
             _, sleep = self.run_main(sleeps=3, side_effect=lambda *a, **k: FakeProc([1]))
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [10, 15, 15])
@@ -333,6 +333,24 @@ class RecordedMainLoopTests(RecordedLoopBase):
             self.run_main(sleeps=9)
         normal.assert_not_called()
         self.assertIsNone(next(lengths, None))
+
+    def test_lost_connections_after_long_runs_do_not_back_off(self):
+        # Long runs that end with an error wait 5 s every time. Runs that fail at
+        # once back off, and the next long run brings the wait down again.
+        self.patch(RECORDED_SHORT_RUN_SEC=60, RESTART_DELAY=5, MAX_RESTART_DELAY=60)
+        clock = [0.0]
+        lengths = iter([86400] * 6 + [1, 1, 1, 86400, 1])
+
+        def fake_stream(cmd, **kwargs):
+            clock[0] += next(lengths)
+            return 224, False
+
+        with self.probe(H264_AAC), \
+                mock.patch.object(main, "_run_stream", side_effect=fake_stream), \
+                mock.patch.object(main.time, "monotonic", side_effect=lambda: clock[0]):
+            _, sleep = self.run_main(sleeps=11)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list],
+                         [5] * 6 + [10, 20, 40, 5, 10])
 
     def test_unreadable_folder_reaches_normal_playback(self):
         with mock.patch.object(Path, "is_file", side_effect=PermissionError(13, "denied")), \

@@ -23,7 +23,23 @@ jobs:
           python-version: '3.11'
 
       - name: Syntax check
-        run: python -m py_compile main.py loop/stream.py loop/healthcheck.py loop/verify_loop.py ops/recorded-loop/check_recording.py
+        run: python -m py_compile main.py loop/stream.py loop/healthcheck.py loop/verify_loop.py ops/recorded-loop/check_recording.py ops/recorded-loop/make_loop_file.py ops/recorded-loop/seam_test.py
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -p 'test_*.py'
+
+  # The recorded loop with the ffmpeg of the broadcast image (see Dockerfile).
+  recorded-loop-seam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: python:3.11-slim
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install ffmpeg
+        run: apt-get update && apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -1
+
+      - name: Seam and recorded-loop tests
+        run: python -m unittest tests.test_seam tests.test_recorded_loop tests.test_check_recording

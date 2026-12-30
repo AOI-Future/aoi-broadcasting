@@ -219,3 +219,101 @@ All drum samples were synthesized by NICTIA.
 
 - 使ったのは `@strudel/web` 1.4.0 で、改変していない（npm の表示は AGPL-3.0-or-later）。サンプルは自前で合成したドラム5種だけなので、Strudel の既定の音源についての表記は要らない
 - AGPL が対象にするのは Strudel のプログラムで、演奏した音や録画に自動で及ぶものではないと読んでいる。上は、画面に写るソフトの出所とライセンスを示すための表記
+
+## 7. 切れ目なしで回す
+
+既定（`RECORDED_LOOP_PLAYS=1`）は1周ごとに ffmpeg を起動し直すので、送信が約6秒切れる。回数を増やすと、1本の接続のまま頭に戻る。切断のあとの待ちを直した `main.py` が要るので、初回はビルドする。
+
+**ファイルを1つ作り直す。** AAC の頭には、プレーヤーが読み飛ばす助走（と末尾の詰め物）がある。`-c copy` はそれも送るので、そのまま繰り返すと継ぎ目ごとに約70ミリ秒の余分な音が挟まる。`make_loop_file.py` はその数パケットだけを除く（映像と残りの音は同じデータ）。
+
+```bash
+python3 ops/recorded-loop/make_loop_file.py livecode-90min-v3-ch2.mp4 livecode-90min-v3-ch2-loop.mp4
+python3 ops/recorded-loop/check_recording.py livecode-90min-v3-ch2-loop.mp4
+# 自分の中の受け口に送り、継ぎ目を測る。配信先には送らない。89分までは早送りし、継ぎ目は実時間でまたぐ
+python3 ops/recorded-loop/seam_test.py livecode-90min-v3-ch2-loop.mp4 --plays 3 --burst 5340 --seconds 240
+```
+
+**回数は、合計が7日になる数にする**（90分なら 112）。合計は20日を超えない。送信の時刻は 32 ビットのミリ秒で、24.8 日を過ぎると壊れる（手元で再現した）。回数が終わると今までどおり約6秒切れて、頭から始まる。
+
+配信先が1つのチャンネル（CH2 は YouTube だけ）で使う。接続が切れると ffmpeg がすぐ終わり、`main.py` が5秒後につなぎ直して頭から流す。60秒以上流れたあとの切断なら、何度目でも待ちは5秒。すぐ終わる失敗が続くときだけ 10、20、40、60 秒と延びる。配信先が2つ以上だと、片方だけ切れたときに ffmpeg が終わらず、残りの回数が終わるまで戻らない。
+
+`seam_test.py` は、1秒を超える休止を、送信側が黙っていた（`sender was silent`）か、受け口がデータを受け取らなかった（`receiver held the data up`）かに分けて出す。後者は測り直す。この記録を足す前に、56秒の休止が1度出た。再現せず、どちら側の休止だったかも分からない。
+
+### 反映（VPS）
+
+上から順に行い、`OK` が出なければそこで止める。`docker logs` と `.env.ch2` をそのまま表示しない（配信キーが入っている）。
+
+```bash
+# 7-1 ファイルを置く（staging へ転送済みのもの）。同名があれば上書きしない
+cat > /tmp/loop.sha256 <<'EOF'
+fa484d43fd22cb311acf44135120434798e00534fc5a0771449c64bcbef51aca  livecode-90min-v3-ch2-loop.mp4
+EOF
+D=/opt/suno-mcp/music_data/ch2/recorded; F=livecode-90min-v3-ch2-loop.mp4
+(cd /home/shugo/nictia-staging && sha256sum -c /tmp/loop.sha256) && test ! -e $D/$F &&
+  mv -n /home/shugo/nictia-staging/$F $D/ && chmod 644 $D/$F &&
+  (cd $D && sha256sum -c /tmp/loop.sha256) && echo 'OK: 置いた'
+
+# 7-2 コードを取り込んでビルドする（復帰待ちの直しが main.py に入っている）。CH1 はビルドも作り直しもしない
+cd ~/services/aoi-broadcasting
+# 切り替え前のイメージに付ける名前は、最初の1回だけ付ける。失敗したら、直してからこの 7-2 をそのままやり直してよい
+if ! git pull --ff-only; then
+  echo '失敗: git pull。ビルドしていない'
+elif ! docker image inspect aoi-broadcasting-ch2:before-seamless >/dev/null 2>&1 &&
+  ! docker tag aoi-broadcasting-ch2:latest aoi-broadcasting-ch2:before-seamless; then
+  echo '失敗: 切り替え前のイメージを残せない。ビルドしていない'
+elif docker compose build ch2; then
+  echo 'OK: ビルドした'
+else
+  echo '失敗: ビルド。流れている配信は変わっていない'
+fi
+
+# 7-3 控えを取って設定を変え、2行が期待どおりで1行ずつのときに限り作り直す。ここで配信が十数秒切れる
+if ! cp -p .env.ch2 .env.ch2.bak-before-seamless; then
+  echo '中止: 控えを取れない。.env.ch2 は変えていない'
+elif sed -i -e 's/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4/' -e '/^RECORDED_LOOP_PLAYS=/d' .env.ch2 &&
+  printf '\nRECORDED_LOOP_PLAYS=112\n' >> .env.ch2 &&
+  [ "$(grep -E '^RECORDED_LOOP_(FILE|PLAYS)=' .env.ch2)" = 'RECORDED_LOOP_FILE=livecode-90min-v3-ch2-loop.mp4
+RECORDED_LOOP_PLAYS=112' ]; then
+  docker compose up -d --no-deps --force-recreate ch2 && echo 'OK: 切り替えた'
+else
+  cp -p .env.ch2.bak-before-seamless .env.ch2 &&   # 変えた行を残すと、監視が作り直したときに使われる
+    echo '中止: .env.ch2 の収録ループの行が違う。控えから戻した。コンテナは作り直していない'
+fi
+```
+
+### 反映後の確認
+
+```bash
+# 直後: 「Recorded loop: livecode-90min-v3-ch2-loop.mp4 (112 play(s) per run)」が出て、ERROR が出ないこと
+docker logs --since 5m aoi-broadcasting-ch2 2>&1 | grep -v rtmp | grep -E 'Recorded loop|ERROR|exited'
+# healthy で、CH1 の起動時刻が変わっていないこと
+docker inspect -f '{{.Name}} {{.State.Health.Status}} {{.State.StartedAt}}' aoi-broadcasting-ch1 aoi-broadcasting-ch2
+```
+
+- 直後と10分後: YouTube の視聴画面で、映像と音が進んでいる
+- 約95分後: 上の1つ目を `--since 100m` でもう一度。最初の `Recorded loop` だけで `exited` が無ければ、送信をつないだまま頭に戻っている。視聴画面で時計が頭に戻り、流れ続けていることも見る
+
+### 戻す
+
+```bash
+cd ~/services/aoi-broadcasting
+sed -i -e 's/^RECORDED_LOOP_FILE=.*/RECORDED_LOOP_FILE=livecode-90min-v3-ch2.mp4/' -e '/^RECORDED_LOOP_PLAYS=/d' .env.ch2
+[ "$(grep -E '^RECORDED_LOOP_(FILE|PLAYS)=' .env.ch2)" = 'RECORDED_LOOP_FILE=livecode-90min-v3-ch2.mp4' ] &&
+  docker compose up -d --no-deps --force-recreate ch2
+```
+
+新しいイメージのままで前の動きに戻る。イメージも戻すときは、先に `docker tag aoi-broadcasting-ch2:before-seamless aoi-broadcasting-ch2:latest` を行い、`up` に `--no-build` を付ける。
+
+## 8. 使った収録を YouTube に残す
+
+収録を差し替えたら、前と同じ形で NICTIA のチャンネル（CH2 のライブと同じ）に動画として上げる。
+
+1. `recorded/` のファイルの sha256 が、照合したものと同じことを確かめる
+2. VPS で YouTube Data API の `videos.insert` を使い、**非公開**で上げる。Python は `ops/yt-venv`、認証は `ops/credentials/token_ch2.json`（値は表示しない）。先に `channels.list(mine=True)` の ID がライブのチャンネルと同じこと、同じ題名の動画がないことを確かめる。配信と回線を分け合うので、約5MB/秒に抑える
+3. 題名は `NICTIA Live Coding Techno Mix #<回> (90 min) — <使い始めた日>`。説明欄には、いつから CH2 で使ったか（日本時間）、長さと曲数、AI のライブコーディングによる収録であることを日英で書く。「子ども向けではない」にし、ほかは既定のまま
+4. 処理が終わり、長さが合い、再生できることを確かめてから **公開** にする。ログインしていない状態で視聴ページを開いて確かめる
+5. サムネイルは `make_thumbnail.py` で作る（Pillow が要る）。明るく、コードと映像の両方が見える秒を2〜3か所試し、168x94 に縮めても読めるものを選んで `thumbnails.set` で付ける
+   `python3 ops/recorded-loop/make_thumbnail.py <収録>.mp4 <秒> <回> out.jpg --font ~/Library/Fonts/HackNerdFontMono-Bold.ttf`（1回目は 5180 秒）
+6. ライブの説明欄の「いま流れているもの」も新しい収録に合わせる。`videos.update(part=snippet)` は送らなかった項目が消えるので、今の題名・カテゴリ・言語・タグを読んでそのまま送り返す
+
+`.env.ch2` の `YOUTUBE_BROADCAST_DESCRIPTION` は、配信枠を作り直すときに使われる。直していなければ、作り直しで古い説明に戻る。
