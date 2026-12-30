@@ -27,6 +27,8 @@ state = Path({state!r})
 args = sys.argv[1:]
 with open(state / "calls", "a") as f:
     f.write(" ".join(args) + "\\n")
+if args[:2] == ["compose", "up"] and (state / "up-fails").exists():
+    sys.exit("fake failure")
 if args[0] == "inspect":
     if "Health.Log" in args[2]:
         # 3 バイト文字の途中で head -c 200 が切る長さにする
@@ -105,6 +107,41 @@ class AlertDeliveryTests(unittest.TestCase):
             self.assertIn(f"up -d {ch}", text)
             self.assertNotIn("\ufffd", text)
         self.assertEqual(self.rebuilt(), ["compose up -d ch1", "compose up -d ch2"])
+
+    def test_healthcheck_notices_are_limited_but_recovery_is_not(self):
+        self.run_ops("healthcheck-restart.sh")
+        self.run_ops("healthcheck-restart.sh")
+        self.assertEqual(len(self.contents()), 2)  # 間隔の中では送らない
+        self.env["NOTIFY_INTERVAL_SECS"] = "0"
+        for _ in range(8):
+            res = self.run_ops("healthcheck-restart.sh")
+        for ch in ("ch1", "ch2"):
+            texts = [t for t in self.contents() if f"Radio {ch}" in t]
+            self.assertEqual(len(texts), 6)
+            self.assertEqual(["🔕" in t for t in texts], [False] * 5 + [True])
+        self.assertIn("間隔・上限のため送らない", res.stdout)
+        self.assertEqual(len(self.rebuilt()), 20)
+        # 24時間たてば、また送る
+        for ch in ("ch1", "ch2"):
+            (self.live / f"ops/.healthcheck-notified-{ch}").write_text("1000 6 1000\n")
+        self.run_ops("healthcheck-restart.sh")
+        self.assertEqual(len(self.contents()), 14)
+
+    def test_healthcheck_broken_record_still_notifies(self):
+        for text in ("", "x y z\n", "1\n"):
+            for ch in ("ch1", "ch2"):
+                (self.live / f"ops/.healthcheck-notified-{ch}").write_text(text)
+            before = len(self.contents())
+            self.run_ops("healthcheck-restart.sh")
+            self.assertEqual(len(self.contents()) - before, 2, repr(text))
+
+    def test_failed_recreate_is_reported(self):
+        (self.home / "up-fails").write_text("")
+        self.run_ops("healthcheck-restart.sh")
+        failed = [t for t in self.contents() if "再作成に失敗しました" in t]
+        self.assertEqual([("ch1" in t, "ch2" in t) for t in failed], [(True, False), (False, True)])
+        self.run_ops("healthcheck-restart.sh")
+        self.assertEqual(len(self.contents()), 4)
 
     def test_container_events_handler(self):
         # イベントの読み取りは通さず、異常を見つけた後の処理だけを動かす。
