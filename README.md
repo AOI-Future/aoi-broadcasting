@@ -136,7 +136,7 @@ python3 ops/recorded-loop/check_recording.py rec.mp4   # 項目ごとに合否�
 `.env.ch2` から `RECORDED_LOOP_FILE` を消し、CH2 のコンテナを作り直すだけ。ビルドは要らない。
 
 ```bash
-docker compose up -d --no-deps --force-recreate ch2
+bash ops/recorded-loop/recreate_ch2.sh   # 作り直す間だけ CH2 の見張りを止め、終わったら戻す
 ```
 
 収録ループ中は曲の選択・正規化・映像の再エンコード・キャッシュの掃除を行わないので、`normalized/ch2` と `video_cache/ch2` は切り替え前のまま残り、すぐ通常の再生に戻る。映像回転を止めた場合は、それも元に戻す。
