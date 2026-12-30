@@ -1,0 +1,154 @@
+"""ops/recorded-loop/recreate_ch2.sh を、偽の systemctl / systemd-run / docker で動かして確かめる。"""
+
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TIMER = "aoi-broadcasting-watchdog@ch2.timer"
+NET = "aoi-ch2-watchdog-restore"
+
+# timer の状態は $S/timer、予約は $S/net のファイルで表す。呼び出しは $S/calls に残す
+SYSTEMCTL = r"""#!/bin/bash
+echo "systemctl $*" >> "$S/calls"
+[ "$1" = --user ] || exit 9
+shift
+case "$1 $2" in
+  "is-enabled --quiet") [ ! -e "$S/disabled" ] ;;
+  "is-active --quiet") [ -e "$S/timer" ] ;;
+  "start aoi-broadcasting-watchdog@ch2.timer") [ ! -e "$S/start-fails" ] && touch "$S/timer" ;;
+  "stop aoi-broadcasting-watchdog@ch2.timer") [ ! -e "$S/stop-fails" ] && rm -f "$S/timer" ;;
+  "stop aoi-ch2-watchdog-restore.timer") rm -f "$S/net" ;;
+  "show -p")
+    n=$(cat "$S/busy" 2>/dev/null || echo 0)
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$S/busy"; echo activating; else echo inactive; fi ;;
+  *) echo "unexpected: $*" >&2; exit 9 ;;
+esac
+"""
+SYSTEMD_RUN = r"""#!/bin/bash
+echo "systemd-run $*" >> "$S/calls"
+[ ! -e "$S/net-fails" ] && touch "$S/net"
+"""
+DOCKER = r"""#!/bin/bash
+echo "docker $*" >> "$S/calls"
+[ -e "$S/timer" ] && echo "timer was running" >> "$S/calls"
+[ -e "$S/net" ] || echo "no safety net" >> "$S/calls"
+touch "$S/recreating"
+[ -e "$S/slow" ] && sleep 2
+[ ! -e "$S/up-fails" ]
+"""
+
+
+class RecreateCh2Tests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.state = root / "state"
+        self.state.mkdir()
+        (self.state / "timer").touch()
+        fake = root / "bin"
+        fake.mkdir()
+        for name, body in (("systemctl", SYSTEMCTL), ("systemd-run", SYSTEMD_RUN), ("docker", DOCKER),
+                           ("sleep", '#!/bin/bash\n[ "$1" = 2 ] && [ -e "$S/slow" ] && exec /bin/sleep 2\nexit 0\n')):
+            (fake / name).write_text(body)
+            (fake / name).chmod(0o755)
+        folder = root / "repo" / "ops" / "recorded-loop"
+        folder.mkdir(parents=True)
+        self.script = shutil.copy(ROOT / "ops" / "recorded-loop" / "recreate_ch2.sh", folder)
+        self.env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "S": str(self.state), "IDLE_TRIES": "3"}
+
+    def run_script(self, *flags, args=()):
+        for flag in flags:
+            (self.state / flag).touch()
+        return subprocess.run(["bash", self.script, *args], env=self.env, capture_output=True, text=True, timeout=30)
+
+    def calls(self):
+        return (self.state / "calls").read_text().splitlines()
+
+    def has(self, name):
+        return (self.state / name).exists()
+
+    def test_paused_only_while_recreating(self):
+        res = self.run_script(args=["--no-build"])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("docker compose up -d --no-deps --force-recreate --no-build ch2", self.calls())
+        self.assertNotIn("timer was running", self.calls())
+        self.assertNotIn("no safety net", self.calls())
+        self.assertTrue(self.has("timer"))
+        self.assertFalse(self.has("net"))
+
+    def test_ch1_is_never_named(self):
+        self.run_script()
+        self.assertFalse([c for c in self.calls() if "ch1" in c])
+
+    def test_restored_when_recreate_fails(self):
+        self.assertEqual(self.run_script("up-fails").returncode, 1)
+        self.assertTrue(self.has("timer"))
+        self.assertFalse(self.has("net"))
+
+    def test_waits_for_a_running_check(self):
+        (self.state / "busy").write_text("2")
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertTrue(self.has("recreating"))
+
+    def test_gives_up_when_the_check_never_ends(self):
+        (self.state / "busy").write_text("99")
+        self.assertEqual(self.run_script().returncode, 2)
+        self.assertFalse(self.has("recreating"))
+        self.assertTrue(self.has("timer"))
+
+    def test_nothing_is_touched_without_a_safety_net(self):
+        self.assertEqual(self.run_script("net-fails").returncode, 2)
+        self.assertTrue(self.has("timer"))
+        self.assertFalse(self.has("recreating"))
+        self.assertNotIn(f"systemctl --user stop {TIMER}", self.calls())
+
+    def test_not_started_when_the_watcher_cannot_be_paused(self):
+        for flag in ("disabled", "stop-fails"):
+            with self.subTest(flag):
+                self.assertEqual(self.run_script(flag).returncode, 2)
+                self.assertFalse(self.has("recreating"))
+                (self.state / flag).unlink()
+
+    def test_failed_restore_is_reported_and_keeps_the_net(self):
+        res = self.run_script("start-fails")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn(f"systemctl --user start {TIMER}", res.stderr)
+        self.assertTrue(self.has("net"))
+
+    def interrupt(self, sig):
+        (self.state / "slow").touch()
+        proc = subprocess.Popen(["bash", self.script], env=self.env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 15
+        while not self.has("recreating") and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(self.has("timer"))
+        proc.send_signal(sig)
+        return proc.wait(timeout=15)
+
+    def test_restored_when_interrupted(self):
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig):
+                (self.state / "recreating").unlink(missing_ok=True)
+                self.assertEqual(self.interrupt(sig), 1)
+                self.assertTrue(self.has("timer"))
+                self.assertFalse(self.has("net"))
+
+    def test_net_is_left_when_killed(self):
+        self.interrupt(signal.SIGKILL)
+        self.assertFalse(self.has("timer"))
+        self.assertTrue(self.has("net"))
+        net = next(c for c in self.calls() if c.startswith("systemd-run"))
+        self.assertIn(f"--unit={NET}", net)
+        self.assertTrue(net.endswith(f"systemctl --user start {TIMER}"), net)
+
+
+if __name__ == "__main__":
+    unittest.main()
