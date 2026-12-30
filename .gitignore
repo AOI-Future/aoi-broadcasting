@@ -9,6 +9,7 @@ __pycache__/
 *.pyc
 ops/.last-log-ts*
 ops/.watchdog-*
+ops/.healthcheck-notified-*
 ops/watchdog-*.log
 loop-media/
 
