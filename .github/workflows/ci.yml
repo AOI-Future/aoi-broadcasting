@@ -23,7 +23,7 @@ jobs:
           python-version: '3.11'
 
       - name: Syntax check
-        run: python -m py_compile main.py loop/stream.py loop/healthcheck.py loop/verify_loop.py ops/recorded-loop/check_recording.py ops/recorded-loop/make_loop_file.py ops/recorded-loop/seam_test.py
+        run: python -m py_compile main.py loop/stream.py loop/healthcheck.py loop/verify_loop.py ops/recorded-loop/check_recording.py ops/recorded-loop/make_loop_file.py ops/recorded-loop/seam_test.py ops/recorded-loop/verify_proof.py
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -p 'test_*.py'
