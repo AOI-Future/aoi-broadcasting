@@ -233,6 +233,8 @@ python3 ops/recorded-loop/check_recording.py livecode-90min-v3-ch2-loop.mp4
 python3 ops/recorded-loop/seam_test.py livecode-90min-v3-ch2-loop.mp4 --plays 3 --burst 5340 --seconds 240
 ```
 
+`check_recording.py` は形式だけを見る。拍のずれ・音の途切れ・映像の飛びは、収録側の nictia-studio の `tools/livecode/recording/seam_gate.py` で、この `-loop.mp4` そのものを測る（手順は同じ場所の `MAC-MINI.md`）。合格するまで反映しない。
+
 **回数は、合計が7日になる数にする**（90分なら 112）。合計は20日を超えない。送信の時刻は 32 ビットのミリ秒で、24.8 日を過ぎると壊れる（手元で再現した）。回数が終わると今までどおり約6秒切れて、頭から始まる。
 
 配信先が1つのチャンネル（CH2 は YouTube だけ）で使う。接続が切れると ffmpeg がすぐ終わり、`main.py` が5秒後につなぎ直して頭から流す。60秒以上流れたあとの切断なら、何度目でも待ちは5秒。すぐ終わる失敗が続くときだけ 10、20、40、60 秒と延びる。配信先が2つ以上だと、片方だけ切れたときに ffmpeg が終わらず、残りの回数が終わるまで戻らない。
