@@ -1,7 +1,9 @@
 """ops/popularity（曲ごとの人気の記録）。配信に影響しないことと、記録・集計が合っていることを確かめる。"""
 
 import json
+import math
 import os
+import random
 import shutil
 import signal
 import subprocess
@@ -112,6 +114,30 @@ class PlaysTests(Base):
         row = self.rows("plays.jsonl")[0]
         self.assertEqual((row["event"], row["sha256"], row["error"]), ("start", None, "FileNotFoundError"))
 
+    def test_a_cut_line_does_not_swallow_the_next_one(self):
+        """ディスクが一杯で「流し始め」の行が途中で切れても、次の回の書き直しが読める。"""
+        self.log(line("03:18:25", START))
+        plays, real = record.Plays("ch2", self.folder), record.append
+
+        def full(path, row):
+            path.write_bytes(json.dumps(row).encode()[:40])
+            raise OSError(28, "full")
+        with mock.patch.object(record, "append", full), self.assertLogs("popularity", "WARNING"):
+            record.step([plays])
+        self.assertIs(record.append, real)
+        plays.step()
+        rows, broken = summarize.read(self.folder / "plays.jsonl")
+        self.assertEqual(([(r["event"], r["recording"]) for r in rows], broken), ([("start", "a-loop.mp4")], 1))
+
+    def test_a_line_cut_inside_a_letter_is_only_one_broken_line(self):
+        path = self.folder / "x.jsonl"
+        record.append(path, {"n": 1})
+        with open(path, "ab") as f:
+            f.write('{"recording": "曲'.encode()[:-1])
+        record.append(path, {"n": 2})
+        record.append(path, {"n": 3})
+        self.assertEqual(summarize.read(path), ([{"n": 1}, {"n": 2}, {"n": 3}], 1))
+
     def test_docker_failure_does_not_stop_the_viewer_log(self):
         (self.root / "fails").touch()
         viewers = record.Viewers("ch2", self.folder, connect=lambda: Api([3]))
@@ -220,16 +246,46 @@ class SummarizeTests(unittest.TestCase):
 
     def test_a_popular_song_stands_out_from_the_time_of_day(self):
         # 周ごとに全体の人数が大きく変わっても、4曲目だけ毎回 3人多いことが分かる
-        found, whole = self.ranking(12, lambda m: 10 * (m // 90) + (m * 7) % 3 + (3 if 18 <= m % 90 < 24 else 0))
-        self.assertEqual(whole, 12)
+        found, whole = self.ranking(112, lambda m: m // 90 + (m * 7) % 3 + (3 if 18 <= m % 90 < 24 else 0))
+        self.assertEqual(whole, 112)
         self.assertEqual((found[0]["no"], found[0]["verdict"]), (4, "高い"))
         self.assertAlmostEqual(found[0]["lift"], 2.8, delta=0.3)
 
-    def test_few_plays_or_equal_songs_are_not_ranked(self):
-        found, _ = self.ranking(3, lambda m: 3 if 18 <= m % 90 < 24 else 0)
-        self.assertEqual({s["verdict"] for s in found}, {"まだ言えない"})
-        found, _ = self.ranking(12, lambda m: 4)
-        self.assertEqual({s["verdict"] for s in found}, {"まだ言えない"})
+    def test_no_verdict_before_seven_days_and_none_for_equal_songs(self):
+        found, _ = self.ranking(111, lambda m: 3 if 18 <= m % 90 < 24 else 0)
+        self.assertEqual({s["verdict"] for s in found}, {"まだ判定できない"})
+        found, _ = self.ranking(112, lambda m: 4)
+        self.assertEqual({s["verdict"] for s in found}, {"差は見えない"})
+
+    @staticmethod
+    def crowd(seed, level, liked=0.0):
+        """出入りする視聴者。来る人はポアソン分布、とどまる時間は平均20分。liked は4曲目の間だけ増やす割合。"""
+        rng, leave = random.Random(seed), 1 - math.exp(-1 / 20)
+        here, out = round(level(0)), []
+        for m in range(90 * 112):
+            limit, come, q = math.exp(-leave * level(m) * (1 + liked * (18 <= m % 90 < 24))), 0, rng.random()
+            while q > limit:
+                come, q = come + 1, q * rng.random()
+            here = sum(rng.random() > leave for _ in range(here)) + come
+            out.append(here)
+        return out
+
+    def test_songs_without_a_difference_almost_never_get_a_verdict(self):
+        """差の無い合成データで、1曲でも「高い」「低い」が付いた回数。基準を緩めるとここで落ちる。"""
+        levels = {"一定": lambda m: 5, "1日の波": lambda m: 5 + 4 * math.sin(m / 1440 * 2 * math.pi), "増え続ける": lambda m: 1 + 20 * m / 10080, "平均1人": lambda m: 1}
+        wrong = {}
+        for name, level in levels.items():
+            for seed in range(15):
+                people = self.crowd(seed, level)
+                found, whole = self.ranking(112, people.__getitem__)
+                self.assertEqual(whole, 112)
+                wrong[name] = wrong.get(name, 0) + any(s["verdict"] in ("高い", "低い") for s in found)
+        self.assertLessEqual(sum(wrong.values()), 1, wrong)
+
+    def test_a_song_people_like_is_found_among_people_coming_and_going(self):
+        people = self.crowd(1, lambda m: 5, liked=2.0)
+        found, _ = self.ranking(112, people.__getitem__)
+        self.assertEqual({s["no"]: s["verdict"] for s in found}[4], "高い")
 
     def test_a_partly_seen_lap_is_not_compared(self):
         found, whole = self.ranking(1, lambda m: 1)

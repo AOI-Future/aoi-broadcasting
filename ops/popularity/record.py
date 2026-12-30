@@ -55,8 +55,13 @@ def parse(t):
 
 
 def append(path, row):
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    """1行足す。前の行が途中で切れていたら（ディスクが一杯など）、改行で区切ってから書く。続けて書くと両方読めなくなる。"""
+    with open(path, "ab+") as f:
+        cut = False
+        if f.seek(0, 2):
+            f.seek(-1, 2)
+            cut = f.read(1) != b"\n"
+        f.write(b"\n" * cut + json.dumps(row, ensure_ascii=False).encode() + b"\n")
 
 
 def events(text, after=""):

@@ -28,6 +28,7 @@ Kick は取らない。CH2 の配信先は YouTube だけで、公式の API に
 ```bash
 cd ~/services/aoi-broadcasting && git pull --ff-only
 ops/yt-venv/bin/python ops/popularity/record.py ch2 --once && tail -n 2 ops/popularity/state/ch2/*.jsonl   # 1回だけ試す
+grep -c '"event": "start"' ops/popularity/state/ch2/plays.jsonl   # 1以上なら、流し始めが読めている。0 だと曲が付かない
 cp ops/popularity/aoi-song-popularity@.service ~/.config/systemd/user/ && systemctl --user daemon-reload
 systemctl --user enable --now aoi-song-popularity@ch2
 ```
@@ -37,7 +38,9 @@ systemctl --user enable --now aoi-song-popularity@ch2
 ## 結果の読み方
 
 - 「差」は、その曲の間の人数から同じ1周の平均を引いた値。90分の収録は1日にちょうど16周し、どの曲も毎日同じ時刻に流れるので、周ごとの平均との差で比べる
-- 10回以上流れ、差が誤差の幅を超えたときだけ「高い」「低い」と出る。視聴者が数人のうちは、数週間ためても「まだ言えない」が続くことがある
+- 112周（90分の収録で丸7日）たまるまでは「まだ判定できない」と出る。たまった後は、差が誤差の幅を超えた曲だけ「高い」「低い」、ほかは「差は見えない」と出る。視聴者が数人のうちは、長くためても「差は見えない」が続くことがある
+- この基準は、曲の差が無い合成データ（一定の人数、1日の波、増え続ける人数、平均1人の4通り、各200回）で、誤って「高い」「低い」が付いた回数が0だったことから決めた。同じデータで、10周・幅3倍なら10〜27%に付いた
+- 人数がほとんどばらつかずに増え続けると、後ろの曲ほど高く出る。平均の人数が期間の中で何倍にもなったときは、`--since` で期間を分けて見る
 - 人数は YouTube が数えた値で、どのくらい遅れて反映されるかは分からない。曲の変わり目の1〜2分は、前の曲の人数が混じりうる
 - 視聴者数の項目が無い分は、視聴者 0 として数え、件数を表の下に出す。視聴者数を非公開にすると全部 0 になる
 - 送信が切れて流し直したときは頭から数え直す。記録係が止まっていた間の開始時刻は、コンテナが作り直されていなければログから補う。その間の視聴者数は戻らない

@@ -5,9 +5,9 @@ usage: summarize.py state/ch2 --tracks 曲目ファイルのあるフォルダ [
 
 見方
   差     その曲の間の人数 − 同じ1周の平均。時間帯や曜日による増減を除いて、曲どうしを比べるための値
-  幅     差の誤差の目安（標準誤差の3倍）。15曲ほどを同時に比べるので、広めに取る
+  幅     差の誤差の目安（標準誤差の4倍）。15曲ほどを同時に比べるので、広めに取る
   増減   曲の終わりの人数 − 曲の始めの人数
-  判定   10回以上流れ、差が幅を超えたときだけ「高い」「低い」。それ以外は「まだ言えない」
+  判定   112周（90分なら丸7日）に足りない間は「まだ判定できない」。足りていて、差が幅を超えれば「高い」「低い」、超えなければ「差は見えない」
 """
 import argparse
 import json
@@ -20,15 +20,15 @@ from statistics import mean, stdev
 
 from record import parse
 
-MIN_PLAYS = 10
+MIN_PLAYS = 112   # 判定に要る周の数。90分の収録で丸7日。10周では、差が無くても1〜3割で判定が付いた
 MIN_COVER = 0.8   # 1周のうち、これだけ人数が取れていない周は比べない（取れた曲に偏るため）
-WIDTH = 3
+WIDTH = 4         # 3 では、112周でも差の無いデータの2〜6%で判定が付いた。4 では800回で0回
 
 
 def read(path):
     """壊れた行（書きかけなど）は飛ばす。(行, 飛ばした数)"""
     rows, broken = [], 0
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             rows.append(json.loads(line))
         except ValueError:
@@ -85,11 +85,16 @@ def songs(placed):
     for (vol, no, title), runs in found.items():
         lift, change = ([r[k] for r in runs if r[k] is not None] for k in ("lift", "change"))
         width = WIDTH * stdev(lift) / len(lift) ** 0.5 if len(lift) > 1 else None
-        sure = len(lift) >= MIN_PLAYS and abs(mean(lift)) > width
+        if len(lift) < MIN_PLAYS:
+            verdict = "まだ判定できない"
+        elif abs(mean(lift)) > width:
+            verdict = "高い" if mean(lift) > 0 else "低い"
+        else:
+            verdict = "差は見えない"
         minutes = sum(r["n"] for r in runs)
         out.append({"vol": vol, "no": no, "title": title, "plays": len(lift), "minutes": minutes, "viewers": sum(r["sum"] for r in runs) / minutes,
                     "lift": mean(lift) if lift else None, "width": width, "change": mean(change) if change else None,
-                    "verdict": ("高い" if mean(lift) > 0 else "低い") if sure else "まだ言えない"})
+                    "verdict": verdict})
     return sorted(out, key=lambda s: (s["lift"] is None, -(s["lift"] or 0), s["vol"], s["no"])), whole
 
 
@@ -122,6 +127,8 @@ def main():
     print("| 収録 | 曲 | 曲名 | 回数 | 分 | 平均の人数 | 差 | 幅 | 増減 | 判定 |\n|---|---|---|---|---|---|---|---|---|---|")
     for s in found:
         print(f"| #{s['vol']} | {s['no']} | {s['title']} | {s['plays']} | {s['minutes']} | {s['viewers']:.2f} | {f(s['lift'])} | {f(s['width'], '.2f')} | {f(s['change'])} | {s['verdict']} |")
+    if whole < MIN_PLAYS:
+        print(f"\nまだ判定できない: 比べられた周は {whole}。判定には {MIN_PLAYS} 周（90分の収録で丸7日）が要る。")
     print(f"\n使った人数の記録 {facts['samples']}件（うち人数の項目が無く 0 とした記録は、配信中の {facts['counted_as_zero']}件）、比べられた周 {whole}。"
           f"取得の失敗 {facts['errors']}件、配信の枠なし {facts['not_live']}件、壊れた行 {facts['broken_lines']}。")
     for why, n in skipped.items():
