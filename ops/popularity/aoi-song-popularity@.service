@@ -1,0 +1,19 @@
+[Unit]
+Description=AOI Broadcasting song popularity log (%i)
+Documentation=https://github.com/AOI-Future/aoi-broadcasting/tree/main/ops/popularity
+# 配信のコンテナ・見張りとは結び付けない（Requires / PartOf / BindsTo を足さない）
+
+[Service]
+Type=simple
+WorkingDirectory=%h/services/aoi-broadcasting
+ExecStart=%h/services/aoi-broadcasting/ops/yt-venv/bin/python ops/popularity/record.py %i
+Restart=always
+RestartSec=60
+# 配信の邪魔をしない
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=20%
+MemoryMax=300M
+
+[Install]
+WantedBy=default.target
