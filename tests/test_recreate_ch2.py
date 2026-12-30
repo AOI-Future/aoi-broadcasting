@@ -207,6 +207,19 @@ class RestoreEnvTests(RecreateCh2Tests):
                 self.assertFalse(self.has("calls"))
                 self.assertEqual(self.env_now(), "new")
 
+    def test_warns_when_the_proof_was_not_checked(self):
+        for text, checked, warned in (("RECORDED_LOOP_FILE=a.mp4\nSTREAM_KEY=secret\n", None, True),
+                                      ("RECORDED_LOOP_FILE=a.mp4\n", "1", False), ("RECORDED_LOOP_FILE=\n", None, False), ("X=1\n", None, False)):
+            with self.subTest(text=text, checked=checked):
+                self.set_env(text)
+                self.env.pop("PROOF_CHECKED", None)
+                if checked:
+                    self.env["PROOF_CHECKED"] = checked
+                res = self.run_script()
+                self.assertEqual(res.returncode, 0)
+                self.assertEqual("警告" in res.stderr, warned)
+                self.assertNotIn("secret", res.stdout + res.stderr)
+
     def test_settings_survive_a_failed_copy(self):
         cp = self.state.parent / "bin" / "cp"
         cp.write_text('#!/bin/bash\n: > "${@: -1}"\nexit 1\n')
